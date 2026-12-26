@@ -213,6 +213,15 @@ body {
     text-overflow: ellipsis;
 }
 
+.notes-more {
+    width: 100%;
+    padding: 12px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: var(--accent-color);
+}
+
 .note-item-date {
     font-size: 11px;
     color: var(--text-muted);

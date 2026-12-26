@@ -5,14 +5,14 @@ import Workspace, { type View } from './Workspace.vue'
 import NoteList from './notes/NoteList.vue'
 import DailyView from './daily/DailyView.vue'
 import DiaryView from './diary/DiaryView.vue'
-import { api, cacheName, messageOf, type Note } from './api'
+import type { Note, NoteSummary } from '../shared/model'
+import { api, cacheName, messageOf } from './api'
+import { useNotes } from './notes/useNotes'
 import { today } from './dates'
 
 const NoteEditor = defineAsyncComponent(() => import('./notes/NoteEditor.vue'))
 const editor = ref<{ canLeave(): Promise<boolean> }>()
-const notes = ref<Note[]>()
-const selected = ref<Note>()
-const query = ref('')
+const { notes, selected, query, rows, more, loading, error, hidden, load, forget, updateNote } = useNotes()
 const creating = ref(false)
 const view = ref<View>('notes')
 
@@ -29,7 +29,7 @@ function notify(message: string) {
 }
 
 let navigation = 0
-async function navigate(note?: Note, target: View = 'notes') {
+async function navigate(note?: NoteSummary, target: View = 'notes') {
     const request = ++navigation
     if (editor.value && !await editor.value.canLeave()) return
     if (request !== navigation) return
@@ -51,9 +51,13 @@ async function createNote() {
     creating.value = true
     const request = navigation
     try {
-        const note = await api<Note>('/notes', { method: 'POST', body: '{}' })
-        notes.value.unshift(note)
-        if (request === navigation) await navigate(note)
+        const { id, title, updatedAt } = await api<Note>('/notes', { method: 'POST', body: '{}' })
+        const note = { id, title, updatedAt, excerpt: '' }
+        notes.value.items.unshift(note)
+        if (request === navigation) {
+            query.value = ''
+            await navigate(note)
+        }
     } catch (error) {
         notify(messageOf(error))
     } finally {
@@ -61,13 +65,8 @@ async function createNote() {
     }
 }
 
-function updateNote(id: string, patch: Partial<Note>) {
-    const note = notes.value?.find(n => n.id === id)
-    if (note) Object.assign(note, patch)
-}
-
 // 4 秒撤销期内只隐藏，撤销不重建服务器文档，避免丢失 .yjs 图文状态。
-const pendingDelete = ref<Note>()
+const pendingDelete = ref<NoteSummary>()
 let deleteTimer: number | undefined
 async function confirmDelete() {
     const note = pendingDelete.value
@@ -77,10 +76,11 @@ async function confirmDelete() {
     try {
         await api('/notes/' + note.id, { method: 'DELETE' })
     } catch (error) {
-        notes.value?.push(note)
+        hidden.delete(note.id)
         notify('删除失败：' + messageOf(error))
         return
     }
+    forget(note.id)
     // 撤销期后且服务端确认删除，才清除此设备上的协同快照。
     try { indexedDB.deleteDatabase(cacheName(note.id)) } catch { /* 本机未开启离线存储 */ }
 }
@@ -92,7 +92,7 @@ async function removeNote() {
     if (!await editor.value?.canLeave() || request !== navigation) return
     void confirmDelete()
     pendingDelete.value = note
-    notes.value = notes.value.filter(item => item.id !== note.id)
+    hidden.add(note.id)
     selected.value = undefined
     deleteTimer = window.setTimeout(confirmDelete, 4000)
 }
@@ -102,7 +102,7 @@ function undoDelete() {
     if (!note) return
     clearTimeout(deleteTimer)
     pendingDelete.value = undefined
-    notes.value?.push(note)
+    hidden.delete(note.id)
     if (view.value === 'notes' && !selected.value) selected.value = note
 }
 
@@ -128,7 +128,8 @@ onBeforeUnmount(() => {
             </button>
         </template>
         <template #sidebar>
-            <NoteList v-model="query" :notes="notes" :selected="selected?.id" @select="navigate" />
+            <NoteList v-model="query" :notes="rows" :selected="selected?.id" :more="more"
+                :loading="loading" :error="error" @select="navigate" @load="load" />
         </template>
         <main id="editorContainer" class="editor-container">
             <NoteEditor v-if="selected" :key="selected.id" ref="editor" :note="selected"

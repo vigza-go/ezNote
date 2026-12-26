@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { api, ApiError, messageOf, tokenKey, type Note } from './api'
+import type { NotePage } from '../shared/model'
+import { api, ApiError, listNotes, messageOf, tokenKey } from './api'
 
-const emit = defineEmits<{ ready: [notes: Note[]] }>()
+const emit = defineEmits<{ ready: [notes: NotePage] }>()
 const username = ref('')
 const password = ref('')
 const message = ref('')
@@ -24,7 +25,7 @@ async function enter(login: boolean) {
             localStorage.setItem(tokenKey, token)
             restoring.value = true
         }
-        emit('ready', await api<Note[]>('/notes'))
+        emit('ready', await listNotes())
     } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
             localStorage.removeItem(tokenKey)

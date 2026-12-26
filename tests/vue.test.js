@@ -87,7 +87,7 @@ test('已有登录状态不闪表单；断网能重试，凭据失效才要求�
     await page.waitForSelector('#notesList')
     assert.equal(await page.evaluate(() => window.sawLoginForm), false)
 
-    await page.route('**/api/notes', route => route.abort(), { times: 1 })
+    await page.route('**/api/notes?limit=*', route => route.abort(), { times: 1 })
     await page.reload()
     await page.getByRole('button', { name: '重新加载' }).click()
     await page.waitForSelector('#notesList')
@@ -152,6 +152,7 @@ test('列表从旧快照显示链接文字，保留手写的代码和原始文�
     assert.equal(await item.locator('code').count(), 0)
     assert.equal(await page.textContent('[data-id="' + untitled.id + '"] .note-item-title'), '首行作标题')
     await page.fill('#searchInput', 'mailto:')
+    await page.getByText('没有找到匹配的笔记').waitFor()
     assert.equal(await item.count(), 0)
     assert.equal((await (await api('/notes/' + id)).json()).content, content)
     assert.deepEqual(fs.readFileSync(file), snapshot)
@@ -331,6 +332,12 @@ test('旧 API、图片和编译目录访问边界，超出 3 MiB 返回 413', as
     const cookie = login.headers.get('set-cookie').split(';')[0]
     assert.equal((await fetch(origin + '/api/notes', { headers: { cookie } })).status, 401)
     assert.equal((await fetch(origin + url, { headers: { cookie } })).status, 200)
+    // 正文包含图片链接，不等于拥有图片。删除这篇笔记不能破坏别处的引用。
+    const ref = await (await api('/notes', 'POST', { content: url })).json()
+    assert.equal((await api('/notes/' + ref.id, 'DELETE')).status, 200)
+    const shared = await fetch(origin + url, { headers: { cookie } })
+    assert.equal(shared.status, 200)
+    await shared.body.cancel()
 })
 
 test('协同快照损坏时停止加载，保留原文件和 JSON 正文', async () => {
@@ -583,4 +590,91 @@ test('旧日报同栏修改先确认，不同栏修改自动合并', async t => 
     const saved = await (await api(day)).json()
     assert.equal(saved.sections[0].items[0].text, '电脑改清单')
     assert.equal(saved.sections[2].text, '手机第二次修改')
+})
+
+test('换搜索词或清空输入，先前的慢请求不能覆盖结果', async t => {
+    const { id } = await (await api('/notes', 'POST', { title: '晚到搜索验证', content: '最终关键词' })).json()
+    const page = await login(t)
+    const target = page.locator('[data-id="' + id + '"]')
+    let release
+    const hold = new Promise(resolve => { release = resolve })
+    const held = page.waitForRequest(req => req.url().includes('/api/notes/search'))
+    await page.route('**/api/notes/search?*', async route => {
+        await hold
+        await route.fulfill({ json: { items: [], next: null } })
+    }, { times: 1 })
+    try {
+        await page.fill('#searchInput', '上一个词')
+        await held
+        await page.fill('#searchInput', '最终关键词')
+        await target.locator('mark').waitFor()
+    } finally {
+        release()
+    }
+    assert.equal(await target.locator('mark').innerText(), '最终关键词')
+    await page.fill('#searchInput', '临时搜索')
+    await page.fill('#searchInput', '')
+    await target.waitFor()
+    assert.equal(await page.locator('#notesList mark').count(), 0)
+})
+
+test('分页仅传摘要；同时间戳稳定翻页，全文搜索能打开未加载的旧笔记', async t => {
+    const updatedAt = '2099-01-01T00:00:00.000Z'
+    const ids = Array.from({ length: 58 }, (_, i) => 'batch' + String(i).padStart(3, '0'))
+    const unique = '全文末尾[特殊].*字符'
+    for (const id of ids) {
+        const content = '很长的段落'.repeat(400) + (id === ids.at(-1) ? unique : '')
+        const res = await api('/notes', 'POST', { id, updatedAt, title: '分页测试 ' + id, content })
+        assert.equal(res.status, 201)
+        await res.json()
+    }
+    for (const suffix of ['?limit=0', '?limit=101', '?limit=1.5', '?cursor=bad']) {
+        assert.equal((await api('/notes' + suffix)).status, 400)
+    }
+    const first = await (await api('/notes?limit=50')).json()
+    assert.deepEqual(first.items.map(n => n.id), ids.slice(0, 50))
+    assert.ok(first.items.every(n => !('content' in n) && n.excerpt.length <= 121))
+    assert.ok(first.next)
+    const second = await (await api('/notes?limit=50&cursor=' + encodeURIComponent(first.next))).json()
+    assert.deepEqual(second.items.slice(0, 8).map(n => n.id), ids.slice(50))
+    const results = await (await api('/notes/search?limit=2', 'POST', { q: '分页测试' })).json()
+    assert.deepEqual(results.items.map(n => n.id), ids.slice(0, 2))
+    assert.ok(results.next)
+    assert.equal((await api('/notes/search', 'POST', { q: ' ' })).status, 400)
+
+    const page = await login(t)
+    assert.equal(await page.locator('.note-item').count(), 50)
+    const target = page.locator('[data-id="' + ids.at(-1) + '"]')
+    assert.equal(await target.count(), 0)
+    const search = page.waitForRequest(req => req.url().includes('/api/notes/search'))
+    await page.fill('#searchInput', unique)
+    const request = await search
+    assert.equal(request.method(), 'POST')
+    assert.ok(!decodeURIComponent(request.url()).includes(unique))
+    await target.locator('mark').waitFor()
+    assert.equal(await target.locator('mark').innerText(), unique)
+    await open(page, ids.at(-1))
+    assert.ok((await page.textContent('.tiptap-editor')).endsWith(unique))
+    await page.fill('#searchInput', '')
+    assert.equal(await page.locator('.note-item').count(), 50)
+    // 模拟第二页网络错误，首屏仍可用；重试必须从原游标继续。
+    await page.route('**/api/notes?limit=50&cursor=*', r => r.fulfill({ status: 503 }), { times: 1 })
+    await page.locator('#notesList').evaluate(el => { el.scrollTop = el.scrollHeight })
+    await page.getByText('点击重试', { exact: false }).waitFor()
+    assert.equal(await page.locator('.note-item').count(), 50)
+    await page.click('.notes-more')
+    await target.waitFor()
+    const loadedIds = await page.locator('.note-item').evaluateAll(items => items.map(i => i.dataset.id))
+    assert.equal(new Set(loadedIds).size, loadedIds.length)
+    assert.deepEqual(loadedIds.slice(0, 58), ids)
+    await page.fill('#noteTitle', '更改了标题')
+    await page.click('.tiptap-editor')
+    await target.getByText('更改了标题').waitFor()
+    assert.equal(await page.locator('.note-item').first().getAttribute('data-id'), ids[0])
+    await page.click('#deleteNoteBtn')
+    assert.equal(await target.count(), 0)
+    await page.click('.toast-undo')
+    await target.waitFor()
+    await page.waitForSelector('.tiptap-editor')
+    assert.ok((await page.textContent('.tiptap-editor')).endsWith(unique))
 })

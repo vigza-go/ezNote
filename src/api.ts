@@ -1,7 +1,17 @@
+import type { NotePage } from '../shared/model'
+
 export const tokenKey = 'eznote-auth-token'
 export const cacheName = (room: string) => 'eznote:doc:' + room
 
-export type { Note } from '../shared/model'
+export function listNotes(query = '', cursor?: string | null, signal?: AbortSignal) {
+    const params = new URLSearchParams({ limit: '50' })
+    if (cursor) params.set('cursor', cursor)
+    // 搜索词不放进 URL，避免在访问日志里留下私人内容。
+    if (query) return api<NotePage>('/notes/search?' + params, {
+        method: 'POST', body: JSON.stringify({ q: query }), signal,
+    })
+    return api<NotePage>('/notes?' + params, { signal })
+}
 
 export class ApiError extends Error {
     constructor(message: string, readonly status: number, readonly current?: unknown) {

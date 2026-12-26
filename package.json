@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "npm run build && npm start",
     "dev:ui": "vite",
-    "test": "vue-tsc --noEmit && npm run build && node --test"
+    "test": "vue-tsc --noEmit && npm run build && node --test",
+    "test:memory": "npm run build:server && node scripts/memory.cjs"
   },
   "keywords": [
     "note",

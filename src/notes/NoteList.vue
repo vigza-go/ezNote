@@ -1,35 +1,35 @@
 <script setup lang="ts">
 import { computed, h } from 'vue'
-import type { Note } from '../api'
+import type { NoteSummary } from '../../shared/model'
 
-const props = defineProps<{ notes: Note[]; selected?: string }>()
-defineEmits<{ select: [note: Note] }>()
+const props = defineProps<{ notes: NoteSummary[]; selected?: string; loading: boolean; more: boolean; error: string }>()
+const emit = defineEmits<{ select: [note: NoteSummary]; load: [] }>()
 const search = defineModel<string>({ required: true })
 
-const visible = computed(() => {
-    const query = search.value.toLowerCase()
-    return props.notes
-        .filter(note => !query || note.title?.toLowerCase().includes(query) || note.content?.toLowerCase().includes(query))
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .map(note => ({ note, ...rowText(note) }))
-})
+// 翻页只追加，不在输入时按更新时间重排已显示的笔记。
+const visible = computed(() => props.notes.map(note => ({ note, ...rowText(note) })))
+
+function onScroll(event: Event) {
+    if (!props.more || props.loading || props.error) return
+    const list = event.target as HTMLElement
+    if (list.scrollHeight - list.clientHeight - list.scrollTop < 180) emit('load')
+}
 
 // 标题留空时列表用正文首行辨认笔记，不改编辑器里的标题。
-function rowText(note: Note) {
-    const title = note.title?.trim()
-    const text = note.content?.trim() || ''
-    if (title) return { title, preview: text.slice(0, 60) }
-    const firstLine = text.split('\n', 1)[0]
+function rowText(note: NoteSummary) {
+    const title = note.title.trim()
+    if (title) return { title, preview: note.match || note.excerpt.slice(0, 60) }
+    const firstLine = note.excerpt.split('\n', 1)[0]
     return {
         title: firstLine.slice(0, 60) || '无标题笔记',
-        preview: text.slice(firstLine.length).trimStart().slice(0, 60),
+        preview: note.match || note.excerpt.slice(firstLine.length).trimStart().slice(0, 60),
     }
 }
 
 // 匹配文本交给 Vue 转义，不把笔记或搜索词当成 HTML。
 const matcher = computed(() => {
-    if (!search.value) return null
-    const escaped = search.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (!search.value.trim()) return null
+    const escaped = search.value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return new RegExp('(' + escaped + ')', 'gi')
 })
 function Highlight({ text }: { text: string }) {
@@ -51,16 +51,20 @@ function relativeTime(value: string) {
 <template>
     <div id="notesPane" class="sidebar-pane">
         <div class="search-box">
-            <input v-model="search" class="search-input" id="searchInput" placeholder="搜索笔记...">
+            <input v-model="search" type="search" class="search-input" id="searchInput" placeholder="搜索笔记..." maxlength="100">
         </div>
-        <div class="notes-list" id="notesList">
-            <div v-if="!visible.length" class="sidebar-empty">{{ search ? '没有找到匹配的笔记' : '暂无笔记，点击上方创建' }}</div>
+        <div class="notes-list" id="notesList" :aria-busy="loading" @scroll.passive="onScroll">
+            <div v-if="!visible.length && !loading && !error" class="sidebar-empty">{{ search ? '没有找到匹配的笔记' : '暂无笔记，点击上方创建' }}</div>
             <div v-for="{ note, title, preview } in visible" :key="note.id" class="note-item" :class="{ active: note.id === selected }"
                 :data-id="note.id" role="button" tabindex="0" @click="$emit('select', note)" @keydown.enter="$emit('select', note)">
                 <div class="note-item-title"><Highlight :text="title" /></div>
                 <div class="note-item-date">{{ relativeTime(note.updatedAt) }}</div>
                 <div v-if="preview" class="note-item-preview"><Highlight :text="preview" /></div>
             </div>
+            <div v-if="loading" class="sidebar-empty" role="status">加载中…</div>
+            <button v-else-if="error || more" class="notes-more" @click="$emit('load')">
+                {{ error ? error + '，点击重试' : '加载更多' }}
+            </button>
         </div>
     </div>
 </template>

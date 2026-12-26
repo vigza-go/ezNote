@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { login, verifyToken } from './auth'
-import { activeDocs, attachCollaboration, dropDoc } from './collaboration'
+import { activeDocs, attachCollaboration } from './collaboration'
 import { dailyRoute } from './daily'
 import { diaryRoute } from './diary'
 import { serveFrontend, serveImage, upload } from './files'
@@ -25,7 +25,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (path === '/api/login' && req.method === 'POST') return login(req, res)
     if (!verifyToken(req)) throw new HttpError(401, '请先登录')
     if (path === '/api/upload' && req.method === 'POST') return upload(req, res)
-    if (path === '/api/notes' || path.startsWith('/api/notes/')) return notesRoute(req, res, url, dropDoc)
+    if (path === '/api/notes' || path.startsWith('/api/notes/')) return notesRoute(req, res, url)
     if (path === '/api/daily' || path.startsWith('/api/daily/')) return dailyRoute(req, res, url)
     if (path === '/api/diary' || path.startsWith('/api/diary/')) return diaryRoute(req, res, url, activeDocs)
     throw new HttpError(404, 'Not Found')

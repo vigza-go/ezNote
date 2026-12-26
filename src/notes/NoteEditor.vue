@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import { api, ApiError, type Note } from '../api'
+import { noteExcerpt, type NoteSummary } from '../../shared/model'
+import { api, ApiError } from '../api'
 import { useAutosave } from '../useAutosave'
 import DocumentEditor from '../editor/DocumentEditor.vue'
 
-const props = defineProps<{ note: Note }>()
+const props = defineProps<{ note: NoteSummary }>()
 const emit = defineEmits<{
     back: []
     remove: []
     notify: [message: string]
-    update: [id: string, patch: Partial<Note>]
+    update: [id: string, patch: Partial<NoteSummary>]
 }>()
 
 // 父组件以 note.id 为 key。所有异步回调都只持有这篇笔记自己的资源。
@@ -23,7 +24,7 @@ const requests = new AbortController()
 const titleSave = useAutosave(async () => {
     if (remoteTitle.value !== undefined) throw new ApiError('标题冲突', 409)
     try {
-        const note = await api<Note>('/notes/' + id, {
+        const note = await api<NoteSummary>('/notes/' + id + '?summary=1', {
             method: 'PUT',
             body: JSON.stringify({ title: title.value, baseTitle }),
             signal: requests.signal,
@@ -49,8 +50,16 @@ function resolveTitle(useLocal: boolean) {
     }
 }
 
+// 正文只属于当前编辑器，不把它塞回列表。首次挂载不能把浏览旧笔记当成修改。
+let previous: string | undefined
 function updatePreview(text: string) {
-    if (text.trim() !== props.note.content) emit('update', id, { content: text.trim(), updatedAt: new Date().toISOString() })
+    const excerpt = noteExcerpt(text)
+    if (previous === undefined) {
+        if (excerpt !== props.note.excerpt) emit('update', id, { excerpt })
+    } else if (previous !== text) {
+        emit('update', id, { excerpt, updatedAt: new Date().toISOString() })
+    }
+    previous = text
 }
 
 async function canLeave() {
