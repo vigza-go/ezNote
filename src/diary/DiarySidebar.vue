@@ -2,14 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, messageOf } from '../api'
 import { label, shift, today, weekday, weekdayLabel } from '../dates'
-
-interface Entry {
-    date: string
-    mood: string
-    weather: string
-    preview: string
-    hasImage: boolean
-}
+import type { DiarySummary as Entry } from '../../shared/model'
 
 const props = defineProps<{ selected: string; current?: Entry }>()
 const emit = defineEmits<{ select: [day: string] }>()

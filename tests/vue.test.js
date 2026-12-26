@@ -15,9 +15,8 @@ let server, origin, browser
 
 // 复制服务代码而非 data，使用独立凭据、系统分配的端口，绝不访问用户的笔记。
 before(async () => {
-    for (const file of ['server.js', 'daily.js', 'diary.js', 'storage.js']) {
-        fs.copyFileSync(path.join(root, file), path.join(temp, file))
-    }
+    fs.copyFileSync(path.join(root, 'server.js'), path.join(temp, 'server.js'))
+    fs.cpSync(path.join(root, 'dist-server'), path.join(temp, 'dist-server'), { recursive: true })
     fs.cpSync(path.join(root, 'dist'), path.join(temp, 'dist'), { recursive: true })
     server = spawn(process.execPath, ['server.js'], {
         cwd: temp,
@@ -309,6 +308,42 @@ test('未登录不能读取图片或加入协同房间', async () => {
     assert.equal(response.statusCode, 401)
     response.resume()
     assert.equal((await fetch(origin + '/images/private.png')).status, 401)
+})
+
+test('旧 API、图片和编译目录访问边界，超出 3 MiB 返回 413', async () => {
+    const { id } = await (await api('/notes', 'POST', { content: '保留原文' })).json()
+    assert.equal((await api('/notes', 'POST', { id, content: '不应覆盖' })).status, 409)
+    const full = await api('/notes')
+    assert.ok((await full.json()).some(n => n.id === id && n.content === '保留原文'))
+    assert.equal((await api('/notes/' + id + '/ydoc')).status, 200)
+    assert.equal((await fetch(origin + '/dist-server/server/main.js')).status, 404)
+    assert.equal((await fetch(origin + '/data/notes/' + id + '.json')).status, 404)
+    const upload = body => fetch(origin + '/api/upload', {
+        method: 'POST', headers: { 'x-auth-token': token, 'content-type': 'image/png' }, body,
+    })
+    const bytes = Buffer.alloc(3 * 1024 * 1024, 19)
+    assert.equal((await upload(Buffer.alloc(bytes.length + 1))).status, 413)
+    const { url } = await (await upload(bytes)).json()
+    const image = await fetch(origin + url, { headers: { 'x-auth-token': token } })
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), bytes)
+    assert.equal((await fetch(origin + url)).status, 401)
+    const login = await api('/login', 'POST', { username: 'test', password: token })
+    const cookie = login.headers.get('set-cookie').split(';')[0]
+    assert.equal((await fetch(origin + '/api/notes', { headers: { cookie } })).status, 401)
+    assert.equal((await fetch(origin + url, { headers: { cookie } })).status, 200)
+})
+
+test('协同快照损坏时停止加载，保留原文件和 JSON 正文', async () => {
+    const { WebSocket } = require('ws')
+    const { id } = await (await api('/notes', 'POST', { content: '原文还在' })).json()
+    const file = path.join(temp, 'data/yjs', id + '.yjs')
+    const invalid = Buffer.from([255])
+    fs.writeFileSync(file, invalid)
+    const socket = new WebSocket(origin.replace('http:', 'ws:') + '/' + id, { headers: { 'x-auth-token': token } })
+    const [code] = await once(socket, 'close', { signal: AbortSignal.timeout(3000) })
+    assert.equal(code, 1011)
+    assert.deepEqual(fs.readFileSync(file), invalid)
+    assert.equal((await (await api('/notes/' + id)).json()).content, '原文还在')
 })
 
 test('保存请求未返回时继续输入，跳转到下一天前会保存最后一个版本', async t => {

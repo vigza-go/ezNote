@@ -10,7 +10,7 @@
 - **协同**：基于 Yjs CRDT 的实时协同编辑，支持多人同时编辑
 - **图文**：支持粘贴/拖拽上传图片，图片独立存储
 - **美观**：现代化 UI，支持暗色模式
-- **备份**：支持webdav自动备份
+- **备份**：WebDAV 自动备份，异步打包、流式上传
 - **日报**：独立的每日清单模块，按天记录 + 多日总览表格，与笔记系统互不干扰
 - **日记**：一天一篇图文，日历选日、按月回看、全文搜索，可选心情和天气
 
@@ -25,14 +25,15 @@ npm run build
 npm start
 ```
 
-访问 http://localhost:3000 。生产环境只运行 Node 服务，Vite 生成的 `dist/` 不提交到 Git。
+访问 http://localhost:3000 。前端构建到 `dist/`，后端编译到 `dist-server/`，都不提交 Git。启动入口仍是 `server.js`，不需要修改 PM2 入口。构建机需安装开发依赖（生产环境可用 `npm ci --include=dev` 构建），运行时只需要 Node 和生产依赖。
 从旧版更新时需安装新依赖并重新构建，已有 `data/` 不必迁移。上线后各设备请刷新页面，避免旧前端跳过版本校验。
 
 ## 开发与测试
 
 - `npm run dev`：构建后启动本地服务，使用 `.env` 中的端口。
 - 需要前端热更新时，保持 Node 服务运行，另开终端执行 `npm run dev:ui`。打开 Vite 打印的本地地址，API、图片和 WebSocket 会代理到 Node 端口。
-- `npm run typecheck`：检查 TypeScript 和 Vue 模板。
+- `npm run build:server`：仅编译后端。修改服务端后，需重新编译并重启进程。
+- `npm run typecheck`：检查前后端 TypeScript 和 Vue 模板。
 - `npm test`：类型检查、生产构建和浏览器回归。使用本机安装的 Chrome（也可设置 `CHROME_PATH` 指向 Chromium 可执行文件），测试服务使用临时数据目录和独立凭据。
 
 ## 使用
@@ -56,6 +57,12 @@ npm start
 - 登录或持令牌读取笔记列表时，服务器会签发 HttpOnly、SameSite=Strict 的会话 Cookie，供同站图片和 WebSocket 使用。API 仍需令牌；反向代理需转发原始 Host、Cookie、Upgrade 和 X-Forwarded-Proto，公网使用 HTTPS。
 - 标题提交携带原始 `baseTitle`，日报提交携带读取时的 `baseUpdatedAt`（新的一天为 `null`）。服务端在同一写入队列中比较版本并保存；冲突返回 409 和 `current`。旧客户端不带这些字段时仍按旧协议保存。
 - 日报保存前后分离草稿和服务器版本。两端改不同栏自动合并，同一栏冲突时展示另一端内容，由用户选择保留哪一份。单日视图恢复到前台时及停留期间每 10 秒检查更新，不替换正在编辑的草稿。
+
+## 备份与恢复
+
+配置 WebDAV 后启动时备份一次，此后按服务器本地时间每天 03:00 备份。主机需有 `zip`，回归测试还需要 `unzip`。用子进程从 `data/` 创建临时 ZIP，跳过未完成的 `.tmp`，以 WebDAV PUT 和 Basic 认证流式上传到指定目录（需已存在）。使用最终 HTTPS 地址及可信证书，不跟随重定向。失败时最多尝试 10 次，同一进程不并行打包。
+
+临时目录需留出一份压缩包的空间。远端默认覆盖同名文件，**不是历史版本**。备份只含打包时已落盘的文件，不是跨文件事务快照。恢复前先停服、留存现有数据，解压到临时目录核对整个 `data/`，不要只还原 JSON。
 
 ## 数据目录
 
@@ -108,7 +115,7 @@ data/
 
 ## 技术栈
 
-- **后端**：Node.js 原生 HTTP、ws、y-protocols、Yjs。
+- **后端**：TypeScript、Node.js 原生 HTTP、ws、y-protocols、Yjs。`server/main.ts` 负责分发，鉴权、文件、笔记、日报、日记、协同和备份独立分模块。共享数据类型见 `shared/model.ts`。
 - **前端**：Vue 3 单文件组件、TypeScript、Vite、原生 CSS。笔记和日记使用 Tiptap、ProseMirror 和 y-websocket，日报仅使用 Vue 和 HTTP。
 - **存储**：笔记 JSON 用于标题和正文预览；富文本、图片引用、清单勾选保存在 `.yjs` 中，备份时要保留整个 `data/`。
 

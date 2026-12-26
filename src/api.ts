@@ -1,13 +1,7 @@
 export const tokenKey = 'eznote-auth-token'
 export const cacheName = (room: string) => 'eznote:doc:' + room
 
-export interface Note {
-    id: string
-    title: string
-    content: string
-    createdAt: string
-    updatedAt: string
-}
+export type { Note } from '../shared/model'
 
 export class ApiError extends Error {
     constructor(message: string, readonly status: number, readonly current?: unknown) {

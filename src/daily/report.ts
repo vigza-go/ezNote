@@ -1,18 +1,5 @@
-export interface Item {
-    text: string
-    checked: boolean
-}
-
-export type Section = { key: string; title: string } & (
-    | { type: 'list'; items: Item[] }
-    | { type: 'text'; text: string }
-)
-
-export interface Report {
-    date: string
-    sections: Section[]
-    updatedAt: string | null
-}
+import type { Section } from '../../shared/model'
+export type { Report, Section } from '../../shared/model'
 
 export function editable(sections: Section[]): Section[] {
     return sections.map(section => {
