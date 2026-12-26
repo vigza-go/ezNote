@@ -4,6 +4,8 @@ const fsp = fs.promises
 const path = require('path')
 const crypto = require('crypto')
 const zlib = require('zlib')
+const { pipeline } = require('node:stream/promises')
+const { withWriteLock, writeAtomic } = require('./storage')
 const Y = require('yjs')
 const { WebSocketServer } = require('ws')
 const encoding = require('lib0/encoding')
@@ -70,7 +72,7 @@ async function getNote(id) {
 }
 
 async function saveNote(note) {
-    await fsp.writeFile(path.join(NOTES_DIR, `${note.id}.json`), JSON.stringify(note, null, 2))
+    await writeAtomic(path.join(NOTES_DIR, `${note.id}.json`), JSON.stringify(note, null, 2))
 }
 
 async function deleteNote(id) {
@@ -128,7 +130,10 @@ function extractTextFromYNodes(nodes) {
     let text = ''
     for (const node of nodes) {
         if (node instanceof Y.XmlText) {
-            text += node.toString()
+            // XmlText.toString() 会将粗体等标记也拼进侧栏预览和搜索正文。
+            for (const part of node.toDelta()) {
+                if (typeof part.insert === 'string') text += part.insert
+            }
         } else if (node instanceof Y.XmlElement) {
             const children = node.toArray()
             text += extractTextFromYNodes(children)
@@ -151,41 +156,36 @@ const saveTimers = new Map()
 function getYDoc(noteId) {
     if (!docs.has(noteId)) {
         const ydoc = new Y.Doc()
-        const awareness = new awarenessProtocol.Awareness(ydoc)
-        const conns = new Map()
-
-        const yjsPath = path.join(YJS_DIR, `${noteId}.yjs`)
+        const yjsPath = path.join(YJS_DIR, noteId + '.yjs')
+        const notePath = path.join(NOTES_DIR, noteId + '.json')
+        // 读取失败不注册空文档，防止客户端打开或清理时覆盖原有快照。
+        fs.accessSync(notePath)
         if (fs.existsSync(yjsPath)) {
-            try {
-                const state = fs.readFileSync(yjsPath)
-                Y.applyUpdate(ydoc, state)
-            } catch (err) {
-                console.error(`加载 Yjs 文档失败 ${noteId}:`, err.message)
-            }
+            Y.applyUpdate(ydoc, fs.readFileSync(yjsPath))
         } else {
-            const notePath = path.join(NOTES_DIR, `${noteId}.json`)
-            if (fs.existsSync(notePath)) {
-                try {
-                    const note = JSON.parse(fs.readFileSync(notePath, 'utf-8'))
-                    if (note.content && note.content.length > 0) {
-                        const fragment = ydoc.getXmlFragment('default')
-                        const lines = note.content.split('\n')
-                        for (const line of lines) {
-                            const p = new Y.XmlElement('paragraph')
-                            if (line.length > 0) {
-                                p.insert(0, [new Y.XmlText(line)])
-                            }
-                            fragment.insert(fragment.length, [p])
-                        }
-                    }
-                    // 创建 yjs 文件，避免下次打开时重复初始化
-                    const state = Y.encodeStateAsUpdate(ydoc)
-                    fs.writeFileSync(yjsPath, Buffer.from(state))
-                } catch (err) {
-                    console.error(`从 JSON 初始化 Yjs 文档失败 ${noteId}:`, err.message)
+            const note = JSON.parse(fs.readFileSync(notePath, 'utf-8'))
+            if (note.content) {
+                const fragment = ydoc.getXmlFragment('default')
+                for (const line of note.content.split('\n')) {
+                    const p = new Y.XmlElement('paragraph')
+                    if (line) p.insert(0, [new Y.XmlText(line)])
+                    fragment.insert(fragment.length, [p])
                 }
             }
+            fs.writeFileSync(yjsPath, Y.encodeStateAsUpdate(ydoc), { flag: 'wx' })
         }
+        const awareness = new awarenessProtocol.Awareness(ydoc)
+        awareness.setLocalState(null) // 服务器本身不是一个编辑者
+        const conns = new Map()
+        awareness.on('update', ({ added, updated, removed }, origin) => {
+            const ids = conns.get(origin)
+            for (const id of [...added, ...updated]) ids?.add(id)
+            for (const id of removed) ids?.delete(id)
+            const packet = presence(awareness, [...added, ...updated, ...removed])
+            for (const peer of conns.keys()) {
+                if (peer !== origin) sendWS(peer, packet)
+            }
+        })
 
         ydoc.on('update', (update, origin) => {
             const encoder = encoding.createEncoder()
@@ -209,28 +209,27 @@ function getYDoc(noteId) {
 
 async function persistDoc(noteId) {
     const docInfo = docs.get(noteId)
-    if (!docInfo) return
+    if (!docInfo) return false
 
-    try {
-        const state = Y.encodeStateAsUpdate(docInfo.ydoc)
-        await fsp.writeFile(path.join(YJS_DIR, `${noteId}.yjs`), Buffer.from(state))
-
-        const plainText = getPlainTextFromDoc(docInfo.ydoc)
+    return withWriteLock(noteId, async () => {
+        if (docs.get(noteId) !== docInfo) return false
         const note = await getNote(noteId)
-        if (note) {
-            // 格式不同导致的差异（如 \n vs \n\n）不算真正变化
-            const oldTrimmed = (note.content || '').replace(/\n+/g, '\n').trim()
-            const newTrimmed = plainText.replace(/\n+/g, '\n').trim()
-            const contentChanged = oldTrimmed !== newTrimmed
-            if (contentChanged) {
-                note.updatedAt = new Date().toISOString()
-            }
-            note.content = plainText
-            await saveNote(note)
+        if (!note) return false
+        const state = Y.encodeStateAsUpdate(docInfo.ydoc)
+        const plainText = getPlainTextFromDoc(docInfo.ydoc)
+        await writeAtomic(path.join(YJS_DIR, noteId + '.yjs'), Buffer.from(state))
+        // 只比较正文实际内容，忽略空行格式差异。
+        const normalize = text => text.replace(/\n+/g, '\n').trim()
+        if (normalize(note.content || '') !== normalize(plainText)) {
+            note.updatedAt = new Date().toISOString()
         }
-    } catch (err) {
-        console.error(`持久化文档失败 ${noteId}:`, err.message)
-    }
+        note.content = plainText
+        await saveNote(note)
+        return true
+    }).catch(err => {
+        console.error('持久化文档失败:', noteId, err.message)
+        return false
+    })
 }
 
 function scheduleSave(noteId) {
@@ -249,7 +248,9 @@ async function closeDoc(noteId) {
             clearTimeout(saveTimers.get(noteId))
             saveTimers.delete(noteId)
         }
-        await persistDoc(noteId)
+        const saved = await persistDoc(noteId)
+        // I/O 期间可能已有新连接或新修改，不能把正在使用的实例销毁。
+        if (!saved || docs.get(noteId) !== docInfo || docInfo.conns.size || saveTimers.has(noteId)) return
         docInfo.ydoc.destroy()
         docInfo.awareness.destroy()
         docs.delete(noteId)
@@ -272,6 +273,13 @@ function sendWS(conn, data) {
     }
 }
 
+function presence(awareness, ids = Array.from(awareness.getStates().keys())) {
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, messageAwareness)
+    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, ids))
+    return encoding.toUint8Array(encoder)
+}
+
 function setupWSConnection(conn, req) {
     const url = new URL(req.url, `http://localhost:${PORT}`)
     const noteId = url.pathname.slice(1)
@@ -281,8 +289,16 @@ function setupWSConnection(conn, req) {
         return
     }
 
-    const docInfo = getYDoc(noteId)
-    docInfo.conns.set(conn, { synced: false })
+    let docInfo
+    try {
+        docInfo = getYDoc(noteId)
+    } catch (error) {
+        console.error('笔记加载失败，保留原文件:', noteId, error.message)
+        conn.close(1011, 'Document unavailable')
+        return
+    }
+    docInfo.conns.set(conn, new Set())
+    if (docInfo.awareness.getStates().size) sendWS(conn, presence(docInfo.awareness))
 
     const encoder = encoding.createEncoder()
     encoding.writeVarUint(encoder, messageSync)
@@ -307,30 +323,16 @@ function setupWSConnection(conn, req) {
                         syncProtocol.writeSyncStep1(encoder2, docInfo.ydoc)
                         sendWS(conn, Buffer.from(encoding.toUint8Array(encoder2)))
                     }
-                    const connInfo = docInfo.conns.get(conn)
-                    if (connInfo && syncMessageType === syncProtocol.messageYjsSyncStep2) {
-                        connInfo.synced = true
-                    }
                     break
                 }
                 case messageAwareness: {
                     awarenessProtocol.applyAwarenessUpdate(
                         docInfo.awareness, decoding.readVarUint8Array(decoder), conn
                     )
-                    const relayMsg = message
-                    for (const [c] of docInfo.conns) {
-                        if (c !== conn) sendWS(c, relayMsg)
-                    }
                     break
                 }
                 case messageQueryAwareness: {
-                    encoding.writeVarUint(encoder, messageAwareness)
-                    encoding.writeVarUint8Array(encoder,
-                        awarenessProtocol.encodeAwarenessUpdate(
-                            docInfo.awareness,
-                            Array.from(docInfo.awareness.getStates().keys())
-                        )
-                    )
+                    sendWS(conn, presence(docInfo.awareness))
                     break
                 }
             }
@@ -344,15 +346,9 @@ function setupWSConnection(conn, req) {
     })
 
     conn.on('close', () => {
-        const connInfo = docInfo.conns.get(conn)
-        if (connInfo) {
-            docInfo.conns.delete(conn)
-            awarenessProtocol.removeAwarenessStates(
-                docInfo.awareness,
-                [connInfo.clientId || docInfo.awareness.clientID],
-                'disconnect'
-            )
-        }
+        const ids = docInfo.conns.get(conn)
+        docInfo.conns.delete(conn)
+        if (ids?.size) awarenessProtocol.removeAwarenessStates(docInfo.awareness, [...ids], conn)
     })
 
     const pingInterval = setInterval(() => {
@@ -453,6 +449,39 @@ const IMAGE_EXTENSIONS = {
     'image/gif': '.gif',
     'image/webp': '.webp',
     'image/svg+xml': '.svg'
+}
+
+// 仅公开 Vite 的入口、图标和带哈希的 JS/CSS，不将项目目录当成静态站点。
+async function serveFrontend(req, res, pathname) {
+    if (pathname === '/') pathname = '/index.html'
+    if (pathname === '/apple-touch-icon') pathname = '/favicon.svg'
+    const chunk = /^\/chunks\/[\w.-]+\.(js|css)$/.test(pathname)
+    if (!chunk && !['/index.html', '/favicon.svg', '/manifest.json'].includes(pathname)) {
+        res.writeHead(404)
+        res.end('Not Found')
+        return
+    }
+    const types = {
+        '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html',
+        '.svg': 'image/svg+xml', '.json': 'application/json',
+    }
+    const file = path.join(__dirname, 'dist', pathname)
+    try {
+        await fsp.access(file)
+    } catch {
+        res.writeHead(404)
+        res.end(pathname === '/index.html' ? 'Run npm run build first' : 'Not Found')
+        return
+    }
+
+    const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+    res.setHeader('Content-Type', types[path.extname(file)] + '; charset=utf-8')
+    res.setHeader('Cache-Control', chunk ? 'public, max-age=31536000, immutable' : 'no-cache')
+    res.setHeader('Vary', 'Accept-Encoding')
+    if (gzip) res.setHeader('Content-Encoding', 'gzip')
+    const input = fs.createReadStream(file)
+    if (gzip) await pipeline(input, zlib.createGzip(), res)
+    else await pipeline(input, res)
 }
 
 const server = http.createServer(async (req, res) => {
@@ -620,7 +649,7 @@ const server = http.createServer(async (req, res) => {
                 createdAt: body.createdAt || new Date().toISOString(),
                 updatedAt: body.updatedAt || new Date().toISOString()
             }
-            await saveNote(note)
+            await withWriteLock(id, () => saveNote(note))
             sendJSON(res, 201, note)
             return
         }
@@ -647,139 +676,29 @@ const server = http.createServer(async (req, res) => {
                     sendJSON(res, e.status === 413 ? 413 : 400, { error: e.status === 413 ? 'Request body too large' : 'Invalid JSON' })
                     return
                 }
-                const note = await getNote(id)
-                if (!note) {
-                    sendJSON(res, 404, { error: 'Note not found' })
-                    return
-                }
-                const title = sanitizeString(body.title, 500)
-                if (title !== undefined) note.title = title
-                note.updatedAt = new Date().toISOString()
-                await saveNote(note)
-                sendJSON(res, 200, note)
+                await withWriteLock(id, async () => {
+                    const note = await getNote(id)
+                    if (!note) return sendJSON(res, 404, { error: 'Note not found' })
+                    if (Object.hasOwn(body, 'baseTitle') && body.baseTitle !== note.title) {
+                        return sendJSON(res, 409, { error: '另一端已更新标题', current: note.title })
+                    }
+                    const title = sanitizeString(body.title, 500)
+                    if (title !== undefined) note.title = title
+                    note.updatedAt = new Date().toISOString()
+                    await saveNote(note)
+                    sendJSON(res, 200, note)
+                })
                 return
             }
 
             if (req.method === 'DELETE') {
-                const deleted = await deleteNote(id)
+                const deleted = await withWriteLock(id, () => deleteNote(id))
                 deleted ? sendJSON(res, 200, { success: true }) : sendJSON(res, 404, { error: 'Note not found' })
                 return
             }
         }
 
-        if (pathname === '/' || pathname === '/index.html') {
-            try {
-                const html = await fsp.readFile(path.join(__dirname, 'public', 'index.html'), 'utf-8')
-                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-                res.end(html)
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        if (pathname.startsWith('/chunks/')) {
-            const fileName = pathname.slice(8)
-            const filePath = path.join(__dirname, 'public', 'chunks', fileName)
-            try {
-                await fsp.access(filePath)
-                const js = await fsp.readFile(filePath)
-                const acceptEncoding = req.headers['accept-encoding'] || ''
-                if (acceptEncoding.includes('gzip')) {
-                    zlib.gzip(js, (err, compressed) => {
-                        if (err) {
-                            res.writeHead(200, {
-                                'Content-Type': 'application/javascript',
-                                'Cache-Control': 'public, max-age=31536000'
-                            })
-                            res.end(js)
-                            return
-                        }
-                        res.writeHead(200, {
-                            'Content-Type': 'application/javascript',
-                            'Content-Encoding': 'gzip',
-                            'Cache-Control': 'public, max-age=31536000'
-                        })
-                        res.end(compressed)
-                    })
-                } else {
-                    res.writeHead(200, {
-                        'Content-Type': 'application/javascript',
-                        'Cache-Control': 'public, max-age=31536000'
-                    })
-                    res.end(js)
-                }
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        if (pathname === '/bundle.js') {
-            try {
-                const js = await fsp.readFile(path.join(__dirname, 'public', 'bundle.js'))
-                const acceptEncoding = req.headers['accept-encoding'] || ''
-                if (acceptEncoding.includes('gzip')) {
-                    zlib.gzip(js, (err, compressed) => {
-                        if (err) {
-                            res.writeHead(200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'public, max-age=31536000' })
-                            res.end(js)
-                            return
-                        }
-                        res.writeHead(200, { 'Content-Type': 'application/javascript', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=31536000' })
-                        res.end(compressed)
-                    })
-                } else {
-                    res.writeHead(200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'public, max-age=31536000' })
-                    res.end(js)
-                }
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        if (pathname === '/favicon.svg') {
-            try {
-                const svg = await fsp.readFile(path.join(__dirname, 'public', 'favicon.svg'))
-                res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
-                res.end(svg)
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        if (pathname === '/manifest.json') {
-            try {
-                const manifest = await fsp.readFile(path.join(__dirname, 'public', 'manifest.json'))
-                res.writeHead(200, { 'Content-Type': 'application/json' })
-                res.end(manifest)
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        if (pathname === '/apple-touch-icon') {
-            try {
-                const svg = await fsp.readFile(path.join(__dirname, 'public', 'favicon.svg'))
-                res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
-                res.end(svg)
-            } catch {
-                res.writeHead(404)
-                res.end('Not Found')
-            }
-            return
-        }
-
-        res.writeHead(404)
-        res.end('Not Found')
+        await serveFrontend(req, res, pathname)
     } catch (err) {
         console.error('Server error:', err)
         if (!res.headersSent) {
@@ -796,7 +715,7 @@ wss.on('connection', (ws, req) => {
 server.on('error', (err) => console.error('服务器错误:', err))
 
 server.listen(PORT, () => {
-    console.log(`ezNote 服务器运行在 http://localhost:${PORT}`)
+    console.log(`ezNote 服务器运行在 http://localhost:${server.address().port}`)
     console.log(`  笔记目录: ${NOTES_DIR}`)
     console.log(`  图片目录: ${IMAGES_DIR}`)
     console.log(`  Yjs 目录:  ${YJS_DIR}`)

@@ -1,6 +1,7 @@
 const fs = require('fs')
 const fsp = fs.promises
 const path = require('path')
+const { withWriteLock, writeAtomic } = require('./storage')
 
 const DAILY_DIR = path.join(__dirname, 'data', 'daily')
 
@@ -43,7 +44,7 @@ function sanitizeSections(raw) {
         usedKeys.add(key)
 
         const known = DEFAULT_SECTIONS.find(d => d.key === key)
-        const type = sec.type === 'text' || (known && known.type === 'text') ? 'text' : 'list'
+        const type = known?.type || (sec.type === 'text' ? 'text' : 'list')
         const fallbackTitle = known ? known.title : key
         const title = typeof sec.title === 'string' && sec.title.trim()
             ? sec.title.trim().slice(0, MAX_TITLE_LEN)
@@ -79,16 +80,10 @@ function sanitizeSections(raw) {
 }
 
 // 确保三个默认分栏存在且排在最前，用户自建的分栏附在后面
-// 三个默认栏的标题固定用中文，避免前端不传 title 时被 key 覆盖
 function ensureDefaults(sections) {
     const map = new Map(sections.map(s => [s.key, s]))
-    const base = DEFAULT_SECTIONS.map(d => {
-        const found = map.get(d.key)
-        if (d.type === 'text') {
-            return { key: d.key, title: d.title, type: 'text', text: found ? (found.text || '') : '' }
-        }
-        return { key: d.key, title: d.title, type: 'list', items: found ? found.items : [] }
-    })
+    const base = DEFAULT_SECTIONS.map(d => map.get(d.key) ||
+        (d.type === 'text' ? { ...d, text: '' } : { ...d, items: [] }))
     const extra = sections.filter(s => !DEFAULT_SECTIONS.some(d => d.key === s.key))
     return base.concat(extra)
 }
@@ -111,15 +106,10 @@ async function readDaily(date) {
             sections: ensureDefaults(sections),
             updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
         }
-    } catch {
-        return null
+    } catch (error) {
+        if (error.code === 'ENOENT') return null
+        throw error
     }
-}
-
-async function writeDaily(daily) {
-    const tmp = `${dailyPath(daily.date)}.${process.pid}.tmp`
-    await fsp.writeFile(tmp, JSON.stringify(daily, null, 2))
-    await fsp.rename(tmp, dailyPath(daily.date))
 }
 
 async function listDates() {
@@ -165,30 +155,42 @@ function createDailyRouter({ sendJSON, sendCompressedJSON, readBody }) {
             return
         }
 
-        const sections = sanitizeSections(body.sections)
+        const sections = sanitizeSections(body?.sections)
         if (!sections) {
             sendJSON(res, 400, { error: 'sections 必须是数组' })
             return
         }
-
-        const daily = {
-            date,
-            sections: ensureDefaults(sections),
-            updatedAt: new Date().toISOString(),
+        if (body.sections.some(s => s?.text?.length > MAX_TEXT_LEN ||
+            (Array.isArray(s?.items) && s.items.some(i => i?.text?.length > MAX_TEXT_LEN)))) {
+            sendJSON(res, 400, { error: '每条内容最多 2000 个字符，请缩短后保存' })
+            return
         }
-
-        // 三栏全空视为没有记录，直接删文件，保持 data/daily 干净
-        const isEmpty = daily.sections.every(s =>
-            s.type === 'text' ? !s.text.trim() : s.items.length === 0
-        )
-        if (isEmpty) {
-            try { await fsp.unlink(dailyPath(date)) } catch { }
-            sendJSON(res, 200, { ...daily, updatedAt: null })
+        if (sections.length !== body.sections.length || ensureDefaults(sections).length > MAX_SECTIONS ||
+            body.sections.some(s => s.items?.length > MAX_ITEMS_PER_SECTION)) {
+            sendJSON(res, 400, { error: '请检查栏目格式、栏目数量或条目数量' })
             return
         }
 
-        await writeDaily(daily)
-        sendJSON(res, 200, daily)
+        const file = dailyPath(date)
+        await withWriteLock(file, async () => {
+            const current = await readDaily(date) || emptyDaily(date)
+            if (Object.hasOwn(body, 'baseUpdatedAt') && body.baseUpdatedAt !== current.updatedAt) {
+                sendJSON(res, 409, { error: '另一端已更新日报', current })
+                return
+            }
+
+            // 沿用现有时间戳作版本，同一毫秒内的两次写入也必须能区分。
+            const stamp = Math.max(Date.now(), (Date.parse(current.updatedAt) || 0) + 1)
+            const daily = { date, sections: ensureDefaults(sections), updatedAt: new Date(stamp).toISOString() }
+            const empty = daily.sections.every(s => s.type === 'text' ? !s.text.trim() : !s.items.length)
+            if (empty) {
+                await fsp.rm(file, { force: true })
+                daily.updatedAt = null
+            } else {
+                await writeAtomic(file, JSON.stringify(daily, null, 2))
+            }
+            sendJSON(res, 200, daily)
+        })
     }
 
     async function handleRange(url, res) {
@@ -274,7 +276,8 @@ function createDailyRouter({ sendJSON, sendCompressedJSON, readBody }) {
         }
 
         if (req.method === 'DELETE') {
-            try { await fsp.unlink(dailyPath(date)) } catch { }
+            const file = dailyPath(date)
+            await withWriteLock(file, () => fsp.rm(file, { force: true }))
             sendJSON(res, 200, { success: true })
             return true
         }
