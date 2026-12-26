@@ -1,11 +1,10 @@
 const fs = require('fs')
 const fsp = fs.promises
 const path = require('path')
-const { withWriteLock, writeAtomic } = require('./storage')
+const { withWriteLock, writeAtomic, isValidDate } = require('./storage')
 
 const DAILY_DIR = path.join(__dirname, 'data', 'daily')
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_ITEMS_PER_SECTION = 200
 const MAX_SECTIONS = 12
 const MAX_TEXT_LEN = 2000
@@ -21,12 +20,6 @@ const DEFAULT_SECTIONS = [
 ]
 
 if (!fs.existsSync(DAILY_DIR)) fs.mkdirSync(DAILY_DIR, { recursive: true })
-
-function isValidDate(str) {
-    if (typeof str !== 'string' || !DATE_RE.test(str)) return false
-    const d = new Date(`${str}T00:00:00Z`)
-    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === str
-}
 
 function dailyPath(date) {
     return path.join(DAILY_DIR, `${date}.json`)

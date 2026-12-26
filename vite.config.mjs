@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
             proxy: {
                 '/api/': backend,
                 '/images/': backend,
-                '^/[a-z0-9]+$': { target: backend, ws: true },
+                '^/(?:[a-z0-9]+|diary/[0-9-]+)$': { target: backend, ws: true },
             },
         },
     }

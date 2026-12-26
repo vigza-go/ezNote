@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import Workspace from '../Workspace.vue'
+import Workspace, { type View } from '../Workspace.vue'
 import { api, ApiError, messageOf } from '../api'
 import { useAutosave } from '../useAutosave'
 import DailySection from './DailySection.vue'
 import DailyOverview from './DailyOverview.vue'
-import { label, shift, today, weekday, weekdayLabel } from './dates'
+import { label, shift, today, weekday, weekdayLabel } from '../dates'
 import { editable, itemCount, mergeSections, serialize, summary, type Report, type Section } from './report'
 
 const date = defineModel<string>('date', { required: true })
-const emit = defineEmits<{ back: [toList: boolean] }>()
+const emit = defineEmits<{ switchView: [view: View, toList: boolean] }>()
 const overview = ref(false)
 const range = ref(14)
 const showEmpty = ref(false)
@@ -121,8 +121,8 @@ async function toggleOverview() {
     overview.value = true
 }
 
-async function back(toList: boolean) {
-    if (await save.flush()) emit('back', toList)
+async function leave(view: View, toList = false) {
+    if (await save.flush()) emit('switchView', view, toList)
 }
 
 function pickDate(event: Event) {
@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <Workspace daily @switch-view="back(false)">
+    <Workspace view="daily" @switch-view="leave">
         <template #sidebar>
             <div class="sidebar-pane" id="dailyPane">
                 <div class="sidebar-actions">
@@ -178,7 +178,7 @@ onBeforeUnmount(() => {
         </template>
         <main class="daily-container" id="dailyContainer" :class="{ 'overview-mode': overview }">
             <div class="daily-header">
-                <button class="daily-back-btn" id="dailyBack" title="返回列表" @click="back(true)">
+                <button class="daily-back-btn" id="dailyBack" title="返回列表" @click="leave('notes', true)">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M15 18l-6-6 6-6"/>
                     </svg>

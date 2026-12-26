@@ -15,7 +15,7 @@ let server, origin, browser
 
 // 复制服务代码而非 data，使用独立凭据、系统分配的端口，绝不访问用户的笔记。
 before(async () => {
-    for (const file of ['server.js', 'daily.js', 'storage.js']) {
+    for (const file of ['server.js', 'daily.js', 'diary.js', 'storage.js']) {
         fs.copyFileSync(path.join(root, file), path.join(temp, file))
     }
     fs.cpSync(path.join(root, 'dist'), path.join(temp, 'dist'), { recursive: true })
@@ -212,6 +212,129 @@ test('保存请求未返回时继续输入，跳转到下一天前会保存最�
     await page.waitForFunction(() => document.querySelector('#dailyPickDate').value === '2040-01-03')
     const day = await (await api('/daily/' + date)).json()
     assert.equal(day.sections[2].text, '版本2')
+})
+
+async function openDiary(page) {
+    await page.click('#viewDiaryBtn')
+    await page.waitForSelector('#diaryContainer .tiptap-editor')
+    await page.waitForSelector('#diaryWeather:enabled')
+    await page.waitForFunction(() => document.querySelector('#saveIndicator').textContent === '已连接')
+}
+
+async function goToDate(page, date) {
+    await page.fill('#diaryMonth', date.slice(0, 7))
+    await page.click('.diary-grid [data-date="' + date + '"]')
+    await page.waitForSelector('#diaryDateTitle time[datetime="' + date + '"]')
+    await page.waitForSelector('#diaryContainer .tiptap-editor')
+}
+
+test('日记：日期校验、空日不建档、跨月检索、图文与元数据落盘', async t => {
+    assert.equal((await fetch(origin + '/api/diary/2028-02-29')).status, 401)
+    assert.equal((await api('/diary/2027-02-29')).status, 400)
+    assert.equal((await api('/diary?month=2027-13')).status, 400)
+    const page = await login(t)
+    await openDiary(page)
+    const today = await page.getAttribute('#diaryDateTitle time', 'datetime')
+    assert.equal(today, await page.evaluate(() => new Date().toLocaleDateString('sv-SE')))
+    const date = '2028-02-29'
+    await goToDate(page, date)
+    assert.equal(await page.locator('.diary-grid button').count(), 29)
+    await page.selectOption('#diaryMood', { index: 1 })
+    await page.selectOption('#diaryWeather', { index: 2 })
+    await page.click('.tiptap-editor')
+    await page.keyboard.type('[ ] ')
+    await page.keyboard.insertText('湖边散步')
+    await page.check('.tiptap-editor input[type=checkbox]')
+    await page.setInputFiles('#diaryContainer input[type=file]', {
+        name: 'day.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLJ8AAAAASUVORK5CYII=', 'base64'),
+    })
+    await page.waitForFunction(() => document.querySelector('.tiptap-editor img[src]')?.naturalWidth === 1)
+    const image = await page.getAttribute('.tiptap-editor img[src]', 'src')
+    assert.equal((await fetch(origin + image)).status, 401)
+    await page.waitForSelector('.diary-grid .marked.active')
+    await page.click('#diaryNext')
+    await page.waitForSelector('#diaryDateTitle time[datetime="2028-03-01"]')
+    await page.waitForSelector('.tiptap-editor')
+    assert.equal(await page.textContent('.tiptap-editor'), '')
+    await page.fill('#diarySearch', '湖边散步')
+    await page.click('.diary-entry[data-date="' + date + '"]')
+    await page.waitForSelector('.tiptap-editor img[src]')
+    assert.equal(await page.inputValue('#diaryMood'), '😊 开心')
+    assert.ok(await page.isChecked('.tiptap-editor input[type=checkbox]'))
+    await page.click('#viewNotesBtn')
+    await page.waitForSelector('#notesList')
+    assert.equal(await page.locator('.note-item').filter({ hasText: '湖边散步' }).count(), 0)
+    const directory = path.join(temp, 'data', 'diary', '2028')
+    const saved = path.join(directory, '02', date)
+    const data = JSON.parse(fs.readFileSync(saved + '.json', 'utf8'))
+    assert.equal(data.content, '湖边散步')
+    assert.equal(data.weather, '🌤️ 多云')
+    assert.equal(data.hasImage, true)
+    assert.ok(fs.statSync(saved + '.yjs').size > 0)
+    assert.ok(!fs.existsSync(path.join(directory, '03', '2028-03-01.json')))
+    assert.ok(!fs.existsSync(path.join(directory, '03', '2028-03-01.yjs')))
+    assert.equal(await (await api('/diary/2028-03-01')).json(), null)
+    assert.equal((await (await api('/diary?month=2028-02')).json()).length, 1)
+    assert.equal((await (await api('/diary?month=2028-03')).json()).length, 0)
+    const fresh = await login(t)
+    await openDiary(fresh)
+    await goToDate(fresh, date)
+    assert.equal(await fresh.getAttribute('.tiptap-editor img[src]', 'src'), image)
+    assert.ok(await fresh.isChecked('.tiptap-editor input[type=checkbox]'))
+})
+
+test('日记：手机清空后，电脑重开时不会从旧缓存复活正文', async t => {
+    const date = '2028-07-06'
+    const pc = await login(t)
+    const phone = await login(t, true)
+    await openDiary(pc)
+    await goToDate(pc, date)
+    await openDiary(phone)
+    await phone.click('#backBtn')
+    await goToDate(phone, date)
+    await pc.click('.tiptap-editor')
+    await pc.keyboard.insertText('要清空的草稿')
+    await phone.locator('.tiptap-editor').getByText('要清空的草稿').waitFor()
+    await pc.click('#viewNotesBtn')
+    await pc.waitForSelector('#notesList')
+    await phone.click('.tiptap-editor')
+    await phone.keyboard.press('ControlOrMeta+a')
+    await phone.keyboard.press('Backspace')
+    await phone.click('#diaryNext')
+    await phone.waitForSelector('#diaryDateTitle time[datetime="2028-07-07"]')
+    await openDiary(pc)
+    await goToDate(pc, date)
+    await pc.waitForFunction(() => document.querySelector('#saveIndicator').textContent === '已连接')
+    assert.equal(await pc.textContent('.tiptap-editor'), '')
+    assert.equal(await (await api('/diary/' + date)).json(), null)
+    assert.deepEqual(await (await api('/diary?month=2028-07')).json(), [])
+})
+
+test('日记：桌面和手机共用当天图文，心情和天气分开同步，手机可返回日历', async t => {
+    const pc = await login(t)
+    const phone = await login(t, true)
+    await openDiary(pc)
+    await openDiary(phone)
+    await phone.click('.tiptap-editor')
+    await phone.keyboard.insertText('走了很远，看到了晚霞。')
+    await pc.locator('.tiptap-editor').getByText('走了很远，看到了晚霞。').waitFor()
+    await Promise.all([
+        pc.selectOption('#diaryMood', { index: 2 }),
+        phone.selectOption('#diaryWeather', { index: 1 }),
+    ])
+    await pc.waitForFunction(() => document.querySelector('#diaryWeather').value === '☀️ 晴')
+    await phone.waitForFunction(() => document.querySelector('#diaryMood').value === '😌 平静')
+    await phone.click('#backBtn')
+    await phone.waitForSelector('#diaryTimeline .diary-entry')
+    assert.equal(await phone.evaluate(() => document.body.scrollWidth - innerWidth), 0)
+    await phone.click('#viewDailyBtn')
+    await phone.waitForSelector('.daily-textarea')
+    assert.notEqual(await phone.inputValue('.daily-textarea'), '走了很远，看到了晚霞。')
+    await pc.click('#viewDailyBtn')
+    await pc.waitForSelector('.daily-textarea')
+    await openDiary(pc)
+    assert.ok((await pc.textContent('.tiptap-editor')).includes('走了很远，看到了晚霞。'))
 })
 
 test('同一版日报并发提交只能成功一次', async () => {

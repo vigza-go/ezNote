@@ -174,7 +174,7 @@ body {
     margin-top: 4px;
 }
 
-/* ===== 视图切换（笔记 / 日报） ===== */
+/* ===== 视图切换（笔记 / 日报 / 日记） ===== */
 .view-switch {
     display: flex;
     gap: 4px;

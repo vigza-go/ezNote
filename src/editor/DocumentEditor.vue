@@ -162,11 +162,13 @@ onBeforeUnmount(() => {
 <template>
     <div id="editorWrapper" class="editor-wrapper">
         <div class="editor-header">
-            <button class="btn-icon btn-back" id="backBtn" title="返回列表" @click="$emit('back')">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M15 18l-6-6 6-6"/>
-                </svg>
-            </button>
+            <slot name="back">
+                <button class="btn-icon btn-back" id="backBtn" title="返回列表" @click="$emit('back')">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M15 18l-6-6 6-6"/>
+                    </svg>
+                </button>
+            </slot>
             <slot name="title" />
             <span id="saveIndicator" class="save-indicator" :class="{ saved: status === '已连接' }">{{ offlineEdit ? '离线 · 待同步' : status }}</span>
             <span v-show="online > 1" id="onlineCount" class="online-count">{{ online }}人在线</span>

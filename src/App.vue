@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
 import LoginScreen from './LoginScreen.vue'
-import Workspace from './Workspace.vue'
+import Workspace, { type View } from './Workspace.vue'
 import NoteList from './notes/NoteList.vue'
 import DailyView from './daily/DailyView.vue'
 import { api, cacheName, messageOf, type Note } from './api'
-import { today } from './daily/dates'
+import { today } from './dates'
 
+const DiaryView = defineAsyncComponent(() => import('./diary/DiaryView.vue'))
 const NoteEditor = defineAsyncComponent(() => import('./notes/NoteEditor.vue'))
 const editor = ref<{ canLeave(): Promise<boolean> }>()
 const notes = ref<Note[]>()
 const selected = ref<Note>()
 const query = ref('')
 const creating = ref(false)
-const daily = ref(false)
+const view = ref<View>('notes')
 const date = ref(today())
 
 const toast = ref('')
@@ -25,12 +26,16 @@ function notify(message: string) {
 }
 
 let navigation = 0
-async function navigate(note?: Note, toDaily = false) {
+async function navigate(note?: Note, target: View = 'notes') {
     const request = ++navigation
     if (editor.value && !await editor.value.canLeave()) return
     if (request !== navigation) return
-    daily.value = toDaily
-    if (!toDaily) selected.value = note
+    view.value = target
+    if (target === 'notes') selected.value = note
+}
+
+function switchView(target: View, toList = false) {
+    void navigate(toList ? undefined : selected.value, target)
 }
 
 async function createNote() {
@@ -90,7 +95,7 @@ function undoDelete() {
     clearTimeout(deleteTimer)
     pendingDelete.value = undefined
     notes.value?.push(note)
-    if (!daily.value && !selected.value) selected.value = note
+    if (view.value === 'notes' && !selected.value) selected.value = note
 }
 
 onBeforeUnmount(() => {
@@ -101,8 +106,9 @@ onBeforeUnmount(() => {
 
 <template>
     <LoginScreen v-if="!notes" @ready="notes = $event" />
-    <DailyView v-else-if="daily" v-model:date="date" @back="navigate($event ? undefined : selected)" />
-    <Workspace v-else :editing="!!selected" @switch-view="navigate(undefined, true)">
+    <DailyView v-else-if="view === 'daily'" v-model:date="date" @switch-view="switchView" />
+    <DiaryView v-else-if="view === 'diary'" @switch-view="switchView" @notify="notify" />
+    <Workspace v-else view="notes" :editing="!!selected" @switch-view="switchView">
         <template #sidebar>
             <NoteList v-model="query" :notes="notes" :selected="selected?.id" :creating="creating"
                 @select="navigate" @create="createNote" />

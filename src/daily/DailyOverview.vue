@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api, messageOf } from '../api'
-import { label, shift, today, weekday, weekdayLabel } from './dates'
+import { label, shift, today, weekday, weekdayLabel } from '../dates'
 import type { Report } from './report'
 
 defineEmits<{ open: [date: string] }>()

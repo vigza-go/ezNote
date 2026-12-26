@@ -5,7 +5,7 @@ const path = require('path')
 const crypto = require('crypto')
 const zlib = require('zlib')
 const { pipeline } = require('node:stream/promises')
-const { withWriteLock, writeAtomic } = require('./storage')
+const { withWriteLock, writeAtomic, getPlainTextFromDoc } = require('./storage')
 const Y = require('yjs')
 const { WebSocketServer } = require('ws')
 const encoding = require('lib0/encoding')
@@ -13,6 +13,7 @@ const decoding = require('lib0/decoding')
 const syncProtocol = require('y-protocols/sync')
 const awarenessProtocol = require('y-protocols/awareness')
 const { createDailyRouter } = require('./daily')
+const { createDiaryRouter, isDiaryRoom, loadDiary, saveDiary } = require('./diary')
 
 const PORT = process.env.PORT || 3000
 const NOTES_DIR = path.join(__dirname, 'data', 'notes')
@@ -126,54 +127,35 @@ async function deleteNote(id) {
     }
 }
 
-function extractTextFromYNodes(nodes) {
-    let text = ''
-    for (const node of nodes) {
-        if (node instanceof Y.XmlText) {
-            // XmlText.toString() 会将粗体等标记也拼进侧栏预览和搜索正文。
-            for (const part of node.toDelta()) {
-                if (typeof part.insert === 'string') text += part.insert
-            }
-        } else if (node instanceof Y.XmlElement) {
-            const children = node.toArray()
-            text += extractTextFromYNodes(children)
-            if (['paragraph', 'heading', 'codeBlock', 'blockquote', 'listItem', 'hardBreak'].includes(node.nodeName)) {
-                text += '\n'
-            }
-        }
-    }
-    return text
-}
-
-function getPlainTextFromDoc(ydoc) {
-    const fragment = ydoc.getXmlFragment('default')
-    return extractTextFromYNodes(fragment.toArray()).trim()
-}
-
 const docs = new Map()
 const saveTimers = new Map()
+
+function loadNote(noteId, ydoc) {
+    const yjsPath = path.join(YJS_DIR, noteId + '.yjs')
+    const notePath = path.join(NOTES_DIR, noteId + '.json')
+    // 读取失败不注册空文档，防止客户端打开或清理时覆盖原有快照。
+    fs.accessSync(notePath)
+    if (fs.existsSync(yjsPath)) {
+        Y.applyUpdate(ydoc, fs.readFileSync(yjsPath))
+    } else {
+        const note = JSON.parse(fs.readFileSync(notePath, 'utf-8'))
+        if (note.content) {
+            const fragment = ydoc.getXmlFragment('default')
+            for (const line of note.content.split('\n')) {
+                const p = new Y.XmlElement('paragraph')
+                if (line) p.insert(0, [new Y.XmlText(line)])
+                fragment.insert(fragment.length, [p])
+            }
+        }
+        fs.writeFileSync(yjsPath, Y.encodeStateAsUpdate(ydoc), { flag: 'wx' })
+    }
+}
 
 function getYDoc(noteId) {
     if (!docs.has(noteId)) {
         const ydoc = new Y.Doc()
-        const yjsPath = path.join(YJS_DIR, noteId + '.yjs')
-        const notePath = path.join(NOTES_DIR, noteId + '.json')
-        // 读取失败不注册空文档，防止客户端打开或清理时覆盖原有快照。
-        fs.accessSync(notePath)
-        if (fs.existsSync(yjsPath)) {
-            Y.applyUpdate(ydoc, fs.readFileSync(yjsPath))
-        } else {
-            const note = JSON.parse(fs.readFileSync(notePath, 'utf-8'))
-            if (note.content) {
-                const fragment = ydoc.getXmlFragment('default')
-                for (const line of note.content.split('\n')) {
-                    const p = new Y.XmlElement('paragraph')
-                    if (line) p.insert(0, [new Y.XmlText(line)])
-                    fragment.insert(fragment.length, [p])
-                }
-            }
-            fs.writeFileSync(yjsPath, Y.encodeStateAsUpdate(ydoc), { flag: 'wx' })
-        }
+        if (isDiaryRoom(noteId)) loadDiary(noteId.slice(6), ydoc)
+        else loadNote(noteId, ydoc)
         const awareness = new awarenessProtocol.Awareness(ydoc)
         awareness.setLocalState(null) // 服务器本身不是一个编辑者
         const conns = new Map()
@@ -187,7 +169,9 @@ function getYDoc(noteId) {
             }
         })
 
+        const info = { ydoc, awareness, conns, dirty: false }
         ydoc.on('update', (update, origin) => {
+            info.dirty = true
             const encoder = encoding.createEncoder()
             encoding.writeVarUint(encoder, messageSync)
             syncProtocol.writeUpdate(encoder, update)
@@ -202,7 +186,7 @@ function getYDoc(noteId) {
             scheduleSave(noteId)
         })
 
-        docs.set(noteId, { ydoc, awareness, conns })
+        docs.set(noteId, info)
     }
     return docs.get(noteId)
 }
@@ -213,6 +197,9 @@ async function persistDoc(noteId) {
 
     return withWriteLock(noteId, async () => {
         if (docs.get(noteId) !== docInfo) return false
+        if (!docInfo.dirty) return true
+        docInfo.dirty = false
+        if (isDiaryRoom(noteId)) return saveDiary(noteId.slice(6), docInfo.ydoc)
         const note = await getNote(noteId)
         if (!note) return false
         const state = Y.encodeStateAsUpdate(docInfo.ydoc)
@@ -227,6 +214,7 @@ async function persistDoc(noteId) {
         await saveNote(note)
         return true
     }).catch(err => {
+        docInfo.dirty = true
         console.error('持久化文档失败:', noteId, err.message)
         return false
     })
@@ -250,7 +238,7 @@ async function closeDoc(noteId) {
         }
         const saved = await persistDoc(noteId)
         // I/O 期间可能已有新连接或新修改，不能把正在使用的实例销毁。
-        if (!saved || docs.get(noteId) !== docInfo || docInfo.conns.size || saveTimers.has(noteId)) return
+        if (!saved || docs.get(noteId) !== docInfo || docInfo.dirty || docInfo.conns.size || saveTimers.has(noteId)) return
         docInfo.ydoc.destroy()
         docInfo.awareness.destroy()
         docs.delete(noteId)
@@ -284,7 +272,7 @@ function setupWSConnection(conn, req) {
     const url = new URL(req.url, `http://localhost:${PORT}`)
     const noteId = url.pathname.slice(1)
 
-    if (!isValidId(noteId)) {
+    if (!isValidId(noteId) && !isDiaryRoom(noteId)) {
         conn.close()
         return
     }
@@ -349,6 +337,8 @@ function setupWSConnection(conn, req) {
         const ids = docInfo.conns.get(conn)
         docInfo.conns.delete(conn)
         if (ids?.size) awarenessProtocol.removeAwarenessStates(docInfo.awareness, [...ids], conn)
+        // 快速翻日历时，不把已经离开的每一天留到下一轮定时清理。
+        if (!docInfo.conns.size && isDiaryRoom(noteId)) void closeDoc(noteId)
     })
 
     const pingInterval = setInterval(() => {
@@ -456,6 +446,7 @@ function canReadMedia(req) {
 }
 
 const dailyRoute = createDailyRouter({ sendJSON, sendCompressedJSON, readBody })
+const diaryRoute = createDiaryRouter({ docs, sendJSON, sendCompressedJSON, readBody })
 
 
 const IMAGE_EXTENSIONS = {
@@ -539,6 +530,7 @@ const server = http.createServer(async (req, res) => {
 
         // 日报模块（与笔记系统完全独立）
         if (await dailyRoute(req, res, pathname, url)) return
+        if (await diaryRoute(req, res, pathname, url)) return
 
         if (pathname.startsWith('/images/')) {
             if (!canReadMedia(req)) return sendJSON(res, 401, { error: '请先登录' })
