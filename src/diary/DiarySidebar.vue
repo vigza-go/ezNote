@@ -13,8 +13,8 @@ interface Entry {
 
 const props = defineProps<{ selected: string; current?: Entry }>()
 const emit = defineEmits<{ select: [day: string] }>()
-const month = ref(props.selected.slice(0, 7))
-const query = ref('')
+const month = defineModel<string>('month', { required: true })
+const query = defineModel<string>('query', { required: true })
 const search = computed(() => query.value.trim())
 const records = ref<Entry[]>([])
 const loading = ref(false)

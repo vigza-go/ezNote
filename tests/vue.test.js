@@ -352,6 +352,49 @@ async function goToDate(page, date) {
     await page.waitForSelector('#diaryContainer .tiptap-editor')
 }
 
+test('切换模块后回到原日记和日报总览，离开日记时断开连接', async t => {
+    const page = await login(t, true)
+    await openDiary(page)
+    const day = '2032-02-29'
+    await page.tap('#backBtn')
+    const connected = page.waitForEvent('websocket', ws => ws.url().endsWith('/diary/' + day))
+    await goToDate(page, day)
+    const disconnected = (await connected).waitForEvent('close')
+
+    await page.tap('#viewDailyBtn')
+    await page.waitForSelector('.daily-textarea')
+    await disconnected
+    await page.tap('#dailyPrev')
+    await page.waitForSelector('.daily-textarea')
+    const reportDay = await page.inputValue('#dailyPickDate')
+    await page.tap('#dailyOverviewBtn')
+    await page.tap('[data-days="7"]')
+    await page.check('#dailyShowEmpty')
+
+    await openDiary(page)
+    assert.equal(await page.getAttribute('#diaryDateTitle time', 'datetime'), day)
+    await page.tap('#backBtn')
+    await page.tap('#diaryNextMonth')
+    await page.tap('#viewDailyBtn')
+    await page.waitForSelector('#dailyOverview')
+    assert.equal(await page.inputValue('#dailyPickDate'), reportDay)
+    assert.equal(await page.getAttribute('.daily-range-btn.active', 'data-days'), '7')
+    assert.ok(await page.isChecked('#dailyShowEmpty'))
+    await page.waitForSelector('#dailyOverviewBody tr[data-date]')
+    assert.equal(await page.locator('#dailyOverviewBody tr').count(), 7)
+    await page.tap('#dailyOverviewBtn')
+    await page.waitForSelector('.daily-textarea')
+    assert.equal(await page.inputValue('#dailyPickDate'), reportDay)
+
+    await page.tap('#viewDiaryBtn')
+    await page.waitForSelector('#diaryPane')
+    assert.equal(await page.inputValue('#diaryMonth'), '2032-03')
+    await page.tap('#diaryPrevMonth')
+    await page.tap('.diary-grid .active')
+    await page.waitForSelector('#diaryContainer .tiptap-editor')
+    assert.equal(await page.getAttribute('#diaryDateTitle time', 'datetime'), day)
+})
+
 test('日记：日期校验、空日不建档、跨月检索、图文与元数据落盘', async t => {
     assert.equal((await fetch(origin + '/api/diary/2028-02-29')).status, 401)
     assert.equal((await api('/diary/2027-02-29')).status, 400)
@@ -406,6 +449,10 @@ test('日记：日期校验、空日不建档、跨月检索、图文与元数�
     await goToDate(fresh, date)
     assert.equal(await fresh.getAttribute('.tiptap-editor img[src]', 'src'), image)
     assert.ok(await fresh.isChecked('.tiptap-editor input[type=checkbox]'))
+
+    await openDiary(page)
+    assert.equal(await page.inputValue('#diarySearch'), '湖边散步')
+    await page.waitForSelector('.diary-entry.active[data-date="' + date + '"]')
 })
 
 test('日记：手机清空后，电脑重开时不会从旧缓存复活正文', async t => {

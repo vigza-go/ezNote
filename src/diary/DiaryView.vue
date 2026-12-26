@@ -10,8 +10,10 @@ const DocumentEditor = defineAsyncComponent(() => import('../editor/DocumentEdit
 
 const emit = defineEmits<{ switchView: [view: View]; notify: [message: string] }>()
 const editor = ref<InstanceType<typeof DocumentEditor>>()
-const date = ref(today())
-const browsing = ref(false)
+const date = defineModel<string>('date', { required: true })
+const browsing = defineModel<boolean>('browsing', { required: true })
+const month = defineModel<string>('month', { required: true })
+const query = defineModel<string>('query', { required: true })
 const text = ref('')
 const hasImage = ref(false)
 const wordCount = computed(() => text.value.replace(/\s/g, '').length)
@@ -73,7 +75,8 @@ onBeforeUnmount(() => meta?.unobserve(readMeta))
 <template>
     <Workspace view="diary" :editing="!browsing" @switch-view="leave">
         <template #sidebar>
-            <DiarySidebar :selected="date" :current="current" @select="openDay" />
+            <DiarySidebar v-model:month="month" v-model:query="query"
+                :selected="date" :current="current" @select="openDay" />
         </template>
         <main class="editor-container" id="diaryContainer">
             <DocumentEditor :key="date" :room="'diary/' + date" ref="editor" placeholder="今天有什么想记下来的？"

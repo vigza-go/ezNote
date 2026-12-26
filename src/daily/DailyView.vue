@@ -9,10 +9,10 @@ import { label, shift, today, weekday, weekdayLabel } from '../dates'
 import { editable, itemCount, mergeSections, serialize, summary, type Report, type Section } from './report'
 
 const date = defineModel<string>('date', { required: true })
+const overview = defineModel<boolean>('overview', { required: true })
+const range = defineModel<number>('range', { required: true })
+const showEmpty = defineModel<boolean>('showEmpty', { required: true })
 const emit = defineEmits<{ switchView: [view: View] }>()
-const overview = ref(false)
-const range = ref(14)
-const showEmpty = ref(false)
 const sections = ref<Section[]>([])
 const loadError = ref('')
 const loading = ref(false)
@@ -147,7 +147,7 @@ async function refresh() {
     }
 }
 
-void openDay(date.value)
+if (!overview.value) void openDay(date.value)
 void loadDates()
 const refreshTimer = window.setInterval(refresh, 10000)
 document.addEventListener('visibilitychange', refresh)
