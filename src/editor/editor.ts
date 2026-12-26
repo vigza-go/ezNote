@@ -40,7 +40,12 @@ export function createEditor({ element, menu, provider, upload, update, placehol
             }),
             BubbleMenu.configure({
                 element: menu,
-                options: { scrollTarget: element },
+                options: {
+                    scrollTarget: element,
+                    strategy: 'fixed',
+                    flip: { padding: 16 },
+                    shift: { padding: 12, crossAxis: true },
+                },
                 shouldShow: ({ state }) => !state.selection.empty,
             }),
         ],

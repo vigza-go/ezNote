@@ -53,7 +53,6 @@
 }
 .diary-month .diary-today { margin-left: auto; }
 [data-theme=dark] .diary-mode { --accent-color: #72baff; color-scheme: dark; }
-[data-theme=dark] .diary-mode .view-switch-btn.active { background: #007acc; }
 .diary-pane button:hover, .diary-day button:hover, .diary-month-picker:hover { background: var(--bg-hover); }
 
 .diary-grid {

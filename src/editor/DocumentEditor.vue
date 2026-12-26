@@ -170,8 +170,10 @@ onBeforeUnmount(() => {
                 </button>
             </slot>
             <slot name="title" />
-            <span id="saveIndicator" class="save-indicator" :class="{ saved: status === '已连接' }">{{ offlineEdit ? '离线 · 待同步' : status }}</span>
-            <span v-show="online > 1" id="onlineCount" class="online-count">{{ online }}人在线</span>
+            <div class="editor-status">
+                <span id="saveIndicator" class="save-indicator" :class="{ saved: status === '已连接' }">{{ offlineEdit ? '离线 · 待同步' : status }}</span>
+                <span v-show="online > 1" id="onlineCount" class="online-count">{{ online }}人在线</span>
+            </div>
             <button class="btn-icon" id="scrollBottomBtn" title="跳到底部" @click="content?.scrollTo(0, content.scrollHeight)">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M12 5v14M5 12l7 7 7-7"/>

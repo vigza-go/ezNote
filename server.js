@@ -51,13 +51,31 @@ function isValidId(id) {
     return typeof id === 'string' && /^[a-z0-9]+$/.test(id)
 }
 
+// 老版本用 XmlText.toString() 把链接等格式写进了 JSON 摘要。
+// 仅对疑似旧摘要从快照取显示文本，不用正则删用户写的代码，也不改原文件。
+async function listContent(note) {
+    if (!isValidId(note.id) || !/<\/(?:link|bold|italic|underline|strike|code)>/.test(note.content)) {
+        return note.content
+    }
+    const doc = new Y.Doc()
+    try {
+        Y.applyUpdate(doc, await fsp.readFile(path.join(YJS_DIR, note.id + '.yjs')))
+        return getPlainTextFromDoc(doc) || note.content
+    } catch {
+        return note.content
+    } finally {
+        doc.destroy()
+    }
+}
+
 async function getNotes() {
     const files = (await fsp.readdir(NOTES_DIR)).filter(f => f.endsWith('.json'))
     const notes = []
     for (const file of files) {
         try {
-            const content = await fsp.readFile(path.join(NOTES_DIR, file), 'utf-8')
-            notes.push(JSON.parse(content))
+            const note = JSON.parse(await fsp.readFile(path.join(NOTES_DIR, file), 'utf-8'))
+            note.content = await listContent(note)
+            notes.push(note)
         } catch { }
     }
     return notes

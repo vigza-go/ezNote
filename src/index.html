@@ -2,7 +2,10 @@
 <html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+    <script>
+        if (localStorage.getItem('eznote-dark') === 'true') document.documentElement.dataset.theme = 'dark'
+    </script>
     <title>轻记 - 轻量协同笔记</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="manifest" href="/manifest.json">

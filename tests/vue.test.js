@@ -76,6 +76,84 @@ async function open(page, id) {
     await page.waitForSelector('.tiptap-editor')
 }
 
+test('已有登录状态不闪表单；断网能重试，凭据失效才要求重新登录', async t => {
+    const page = await login(t)
+    await page.addInitScript(() => {
+        window.sawLoginForm = false
+        new MutationObserver(() => {
+            if (document.querySelector('#loginForm')) window.sawLoginForm = true
+        }).observe(document, { childList: true, subtree: true })
+    })
+    await page.reload()
+    await page.waitForSelector('#notesList')
+    assert.equal(await page.evaluate(() => window.sawLoginForm), false)
+
+    await page.route('**/api/notes', route => route.abort(), { times: 1 })
+    await page.reload()
+    await page.getByRole('button', { name: '重新加载' }).click()
+    await page.waitForSelector('#notesList')
+    assert.equal(await page.evaluate(() => window.sawLoginForm), false)
+
+    await page.evaluate(() => localStorage.setItem('eznote-auth-token', 'expired'))
+    await page.reload()
+    await page.waitForSelector('#loginForm')
+    assert.equal(await page.evaluate(() => localStorage.getItem('eznote-auth-token')), null)
+})
+
+test('窄屏标题和选区菜单不越界；页面不能滚掉顶栏', async t => {
+    const { id } = await (await api('/notes', 'POST', {
+        title: '一份很长的标题'.repeat(10), content: '第一行文字\n第二行文字',
+    })).json()
+    const page = await login(t, true)
+    await open(page, id)
+    for (const width of [1060, 320, 360]) {
+        await page.setViewportSize({ width, height: 736 })
+        const size = await page.evaluate(() => {
+            window.scrollTo(1000, 1000)
+            const root = document.documentElement
+            const header = document.querySelector('.editor-header')
+            return [root.scrollWidth, root.scrollHeight, header.getBoundingClientRect().top,
+                header.scrollWidth - header.clientWidth, document.querySelector('#deleteNoteBtn').getBoundingClientRect().right <= innerWidth]
+        })
+        assert.deepEqual(size, [width, 736, 0, 0, true])
+    }
+    await page.click('.tiptap-editor')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.waitForSelector('#bubbleMenu:visible')
+    const menu = await page.locator('#bubbleMenu').boundingBox()
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= 360 && menu.y >= 0 && menu.y + menu.height <= 736)
+    await page.click('#bubbleMenu [data-action=bold]')
+    await page.waitForSelector('.tiptap-editor strong')
+})
+
+test('列表从旧快照显示链接文字，保留手写的代码和原始文件', async t => {
+    const Y = require('yjs')
+    const doc = new Y.Doc()
+    const paragraph = new Y.XmlElement('paragraph')
+    doc.getXmlFragment('default').insert(0, [paragraph])
+    const text = new Y.XmlText()
+    paragraph.insert(0, [text])
+    text.insert(0, '来信', { link: { class: null, href: 'mailto:demo@example.org' }, bold: {} })
+    text.insert(2, ' <code>原样显示</code>', {})
+    const content = text.toString()
+    assert.match(content, /<link class="null"/)
+    const { id } = await (await api('/notes', 'POST', { title: '旧笔记', content })).json()
+    const file = path.join(temp, 'data', 'yjs', id + '.yjs')
+    const snapshot = Buffer.from(Y.encodeStateAsUpdate(doc))
+    doc.destroy()
+    fs.writeFileSync(file, snapshot)
+    const untitled = await (await api('/notes', 'POST', { content: '首行作标题\n下一行是摘要' })).json()
+    const page = await login(t)
+    const item = page.locator('[data-id="' + id + '"]')
+    assert.equal(await item.locator('.note-item-preview').textContent(), '来信 <code>原样显示</code>')
+    assert.equal(await item.locator('code').count(), 0)
+    assert.equal(await page.textContent('[data-id="' + untitled.id + '"] .note-item-title'), '首行作标题')
+    await page.fill('#searchInput', 'mailto:')
+    assert.equal(await item.count(), 0)
+    assert.equal((await (await api('/notes/' + id)).json()).content, content)
+    assert.deepEqual(fs.readFileSync(file), snapshot)
+})
+
 test('标题立即切换不串写；撤销删除不丢富文本', async t => {
     const { id } = await (await api('/notes', 'POST', { content: '另一篇' })).json()
     const page = await login(t)

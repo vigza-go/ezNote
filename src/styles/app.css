@@ -63,18 +63,20 @@
     --cursor-glow: rgba(0,122,204,0.3);
 }
 
+/* 页面本身不滚动，只有侧栏列表和正文各自滚动。 */
+html, body, #root { height: 100%; overflow: hidden; }
+#root { height: 100dvh; }
+
 body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans SC', sans-serif;
     background: var(--bg-primary);
     color: var(--text-primary);
-    height: 100vh;
-    overflow: hidden;
     transition: background 0.3s, color 0.3s;
 }
 
 ::selection { background: var(--selection-bg); }
 
-.app { display: flex; height: 100vh; height: 100dvh; }
+.app { display: flex; height: 100%; }
 
 .sidebar {
     width: 280px;
@@ -87,8 +89,7 @@ body {
 }
 
 .sidebar-header {
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-color);
+    padding: 14px 20px 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -141,6 +142,10 @@ body {
 }
 
 .note-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 4px 8px;
     padding: 12px 14px;
     border-radius: 8px;
     cursor: pointer;
@@ -154,7 +159,6 @@ body {
     font-size: 14px;
     font-weight: 600;
     color: var(--text-primary);
-    margin-bottom: 3px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -166,38 +170,41 @@ body {
 }
 
 .note-item-preview {
+    grid-column: 1 / -1;
     font-size: 12px;
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-top: 4px;
 }
 
 /* ===== 视图切换（笔记 / 日报 / 日记） ===== */
 .view-switch {
     display: flex;
-    gap: 4px;
-    padding: 10px 16px;
+    padding: 0 12px;
     border-bottom: 1px solid var(--border-color);
 }
-
 .view-switch-btn {
+    position: relative;
     flex: 1;
-    padding: 8px 10px;
+    height: 44px;
     border: none;
-    border-radius: 7px;
-    background: none;
+    background: transparent;
     color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 14px;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
 }
-.view-switch-btn:hover { background: var(--bg-hover); }
-.view-switch-btn.active {
+.view-switch-btn:hover { color: var(--accent-color); }
+.view-switch-btn.active { font-weight: 600; color: var(--text-primary); }
+.view-switch-btn.active::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: calc(50% - 16px);
+    width: 32px;
+    height: 3px;
+    border-radius: 2px;
     background: var(--accent-color);
-    color: #fff;
 }
 
 .sidebar-pane { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
@@ -289,27 +296,34 @@ mark {
     to   { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
 
-/* Login Screen */
-.login-screen {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: var(--bg-primary);
+.session-restore {
     display: flex;
+    height: 100%;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    z-index: 9999;
+    gap: 12px;
+    color: var(--text-secondary);
+    font-size: 14px;
 }
+.session-pending { animation: show-pending 0.15s 0.35s backwards; }
+@keyframes show-pending { from { opacity: 0; } }
+.session-restore .btn { width: auto; }
 
-
+.login-screen {
+    display: flex;
+    height: 100%;
+    overflow: auto;
+    padding: 16px;
+}
 .login-box {
+    margin: auto;
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 16px;
-    padding: 40px;
-    width: 360px;
+    padding: clamp(20px, 7vw, 40px);
+    width: min(100%, 360px);
+    flex-shrink: 0;
     box-shadow: 0 8px 32px rgba(0,0,0,0.1);
 }
 
@@ -375,7 +389,7 @@ mark {
 .toast-undo:hover { background: rgba(255,255,255,0.15); }
 
 @media (max-width: 768px) {
-    :root { --sidebar-width: 100%; }
+    .login-input, .search-input { font-size: 16px; min-width: 0; }
     .app { flex-direction: column; }
     .sidebar {
         width: 100%;
@@ -391,9 +405,24 @@ mark {
     .app.daily-mode .daily-container { display: flex; }
     .app.daily-mode .editor-container { display: none; }
     .daily-back-btn { display: inline-flex !important; }
-    .btn-back { display: inline-flex; }
-    .note-item-preview { display: none; }
+    .note-item-title { font-size: 16px; }
+    .note-item-preview { font-size: 14px; }
     .editor-content { padding: 16px; }
-    .editor-header { padding: 10px 12px; gap: 4px; }
+    .editor-header { padding: 8px; gap: 2px; }
     .editor-title-input { font-size: 17px; }
+    .editor-header .btn-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+    }
+    .editor-status { flex-direction: column; gap: 0; }
+    .editor-status span {
+        font-size: 11px;
+        line-height: 16px;
+        text-align: center;
+        max-width: 5em;
+        white-space: normal;
+    }
 }

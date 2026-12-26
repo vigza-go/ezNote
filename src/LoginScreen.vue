@@ -7,6 +7,8 @@ const username = ref('')
 const password = ref('')
 const message = ref('')
 const busy = ref(false)
+// 有凭据时先恢复会话。慢请求、断网和登录失效是三种不同的状态。
+const restoring = ref(!!localStorage.getItem(tokenKey))
 
 async function enter(login: boolean) {
     if (busy.value) return
@@ -20,21 +22,32 @@ async function enter(login: boolean) {
             })
             if (!token) throw new ApiError('服务端未配置登录令牌', 401)
             localStorage.setItem(tokenKey, token)
+            restoring.value = true
         }
         emit('ready', await api<Note[]>('/notes'))
     } catch (error) {
-        if (error instanceof ApiError && error.status === 401) localStorage.removeItem(tokenKey)
+        if (error instanceof ApiError && error.status === 401) {
+            localStorage.removeItem(tokenKey)
+            restoring.value = false
+        }
         message.value = messageOf(error)
     } finally {
         busy.value = false
     }
 }
 
-if (localStorage.getItem(tokenKey)) enter(false)
+if (restoring.value) void enter(false)
 </script>
 
 <template>
-    <div class="login-screen" id="loginScreen">
+    <div v-if="restoring" class="session-restore" role="status">
+        <span v-if="busy" class="session-pending">正在打开笔记…</span>
+        <template v-else>
+            <p>{{ message }}</p>
+            <button type="button" class="btn btn-primary" @click="enter(false)">重新加载</button>
+        </template>
+    </div>
+    <div v-else class="login-screen" id="loginScreen">
         <div class="login-box">
             <div class="login-title">轻记</div>
             <div class="login-subtitle">请先登录再使用笔记</div>

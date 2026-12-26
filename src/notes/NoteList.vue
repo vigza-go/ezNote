@@ -9,9 +9,22 @@ const search = defineModel<string>({ required: true })
 const visible = computed(() => {
     const query = search.value.toLowerCase()
     return props.notes
-        .filter(note => !query || note.title.toLowerCase().includes(query) || note.content?.toLowerCase().includes(query))
+        .filter(note => !query || note.title?.toLowerCase().includes(query) || note.content?.toLowerCase().includes(query))
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        .map(note => ({ note, ...rowText(note) }))
 })
+
+// 标题留空时列表用正文首行辨认笔记，不改编辑器里的标题。
+function rowText(note: Note) {
+    const title = note.title?.trim()
+    const text = note.content?.trim() || ''
+    if (title) return { title, preview: text.slice(0, 60) }
+    const firstLine = text.split('\n', 1)[0]
+    return {
+        title: firstLine.slice(0, 60) || '无标题笔记',
+        preview: text.slice(firstLine.length).trimStart().slice(0, 60),
+    }
+}
 
 // 匹配文本交给 Vue 转义，不把笔记或搜索词当成 HTML。
 const matcher = computed(() => {
@@ -47,11 +60,11 @@ function relativeTime(value: string) {
         </div>
         <div class="notes-list" id="notesList">
             <div v-if="!visible.length" class="sidebar-empty">{{ search ? '没有找到匹配的笔记' : '暂无笔记，点击上方创建' }}</div>
-            <div v-for="note in visible" :key="note.id" class="note-item" :class="{ active: note.id === selected }"
+            <div v-for="{ note, title, preview } in visible" :key="note.id" class="note-item" :class="{ active: note.id === selected }"
                 :data-id="note.id" role="button" tabindex="0" @click="$emit('select', note)" @keydown.enter="$emit('select', note)">
-                <div class="note-item-title"><Highlight :text="note.title || '无标题笔记'" /></div>
+                <div class="note-item-title"><Highlight :text="title" /></div>
                 <div class="note-item-date">{{ relativeTime(note.updatedAt) }}</div>
-                <div class="note-item-preview"><Highlight :text="note.content?.slice(0, 60) || '空笔记'" /></div>
+                <div v-if="preview" class="note-item-preview"><Highlight :text="preview" /></div>
             </div>
         </div>
     </div>
