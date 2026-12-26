@@ -1,4 +1,5 @@
 export const tokenKey = 'eznote-auth-token'
+export const cacheName = (room: string) => 'eznote:doc:' + room
 
 export interface Note {
     id: string

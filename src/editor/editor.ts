@@ -9,6 +9,7 @@ import { yCursorPlugin } from '@tiptap/y-tiptap'
 import type { WebsocketProvider } from 'y-websocket'
 
 interface EditorOptions {
+    placeholder: string
     element: HTMLElement
     menu: HTMLElement
     provider: WebsocketProvider
@@ -16,7 +17,7 @@ interface EditorOptions {
     update: () => void
 }
 
-export function createEditor({ element, menu, provider, upload, update }: EditorOptions) {
+export function createEditor({ element, menu, provider, upload, update, placeholder }: EditorOptions) {
     function insertImage(files?: FileList) {
         const image = Array.from(files ?? []).find(file => file.type.startsWith('image/'))
         if (!image) return false
@@ -31,7 +32,7 @@ export function createEditor({ element, menu, provider, upload, update }: Editor
             TaskList,
             TaskItem.configure({ nested: true }),
             Image.configure({ inline: false, allowBase64: false }),
-            Placeholder.configure({ placeholder: '开始写笔记...' }),
+            Placeholder.configure({ placeholder }),
             Collaboration.configure({ document: provider.doc }),
             Extension.create({
                 name: 'remoteCursors',

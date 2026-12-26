@@ -40,6 +40,9 @@
 }
 .btn-icon:hover { background: var(--bg-hover); color: var(--danger-color); }
 
+.btn-icon.insert-image:hover { color: var(--accent-color); }
+.btn-icon:disabled { cursor: wait; opacity: 0.5; }
+
 .btn-back { display: none; }
 .btn-back:hover { color: var(--accent-color); }
 
@@ -86,6 +89,8 @@
 
 /* Tiptap Editor Styles */
 .tiptap-editor {
+    min-height: 100%;
+    overflow-wrap: anywhere;
     outline: none;
     font-size: 16px;
     line-height: 1.75;

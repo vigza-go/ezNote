@@ -434,10 +434,25 @@ function sanitizeString(val, maxLen) {
     return typeof val === 'string' ? val.slice(0, maxLen) : undefined
 }
 
-// 验证 token
 function verifyToken(req) {
-    const authHeader = req.headers['x-auth-token']
-    return authHeader === AUTH_TOKEN
+    return !!AUTH_TOKEN && req.headers['x-auth-token'] === AUTH_TOKEN
+}
+
+// <img> 和浏览器 WebSocket 无法附加 API 请求头。另签一份只供这两个入口使用的凭据，
+// 不把 API token 写进图片地址、协同房间或代理日志。
+const mediaCookie = 'eznote_media=' + crypto.createHmac('sha256', AUTH_TOKEN)
+    .update('eznote:media:' + AUTH_USER).digest('hex')
+
+function setMediaCookie(req, res) {
+    const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https'
+    res.setHeader('Set-Cookie', mediaCookie + '; Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''))
+}
+
+function canReadMedia(req) {
+    if (verifyToken(req)) return true
+    if (!AUTH_TOKEN || !(req.headers.cookie || '').split(/;\s*/).includes(mediaCookie)) return false
+    const origin = req.headers.origin
+    return !origin || origin === 'http://' + req.headers.host || origin === 'https://' + req.headers.host
 }
 
 const dailyRoute = createDailyRouter({ sendJSON, sendCompressedJSON, readBody })
@@ -507,7 +522,8 @@ const server = http.createServer(async (req, res) => {
                 sendJSON(res, 400, { error: 'Invalid JSON' })
                 return
             }
-            if (AUTH_PASS && body.username === AUTH_USER && body.password === AUTH_PASS) {
+            if (AUTH_PASS && AUTH_TOKEN && body?.username === AUTH_USER && body.password === AUTH_PASS) {
+                setMediaCookie(req, res)
                 sendJSON(res, 200, { token: AUTH_TOKEN })
             } else {
                 sendJSON(res, 401, { error: '用户名或密码错误' })
@@ -515,7 +531,7 @@ const server = http.createServer(async (req, res) => {
             return
         }
 
-        // 仅对 API 路由进行鉴权
+        // API 仍只认显式令牌，不能单凭图片 Cookie 调用。
         if (pathname.startsWith('/api/') && !verifyToken(req)) {
             sendJSON(res, 401, { error: '请先登录' })
             return
@@ -525,6 +541,7 @@ const server = http.createServer(async (req, res) => {
         if (await dailyRoute(req, res, pathname, url)) return
 
         if (pathname.startsWith('/images/')) {
+            if (!canReadMedia(req)) return sendJSON(res, 401, { error: '请先登录' })
             const imageName = pathname.slice(8)
             if (!/^[a-z0-9]+\.[a-z0-9]+$/i.test(imageName)) {
                 res.writeHead(400)
@@ -547,8 +564,9 @@ const server = http.createServer(async (req, res) => {
             }
             res.writeHead(200, {
                 'Content-Type': contentTypes[ext] || 'application/octet-stream',
-                'Cache-Control': 'public, max-age=31536000',
-                'Vary': 'Accept-Encoding'
+                'Cache-Control': 'private, no-store',
+                'Content-Security-Policy': "default-src 'none'; sandbox",
+                'X-Content-Type-Options': 'nosniff'
             })
             fs.createReadStream(imagePath).pipe(res)
             return
@@ -609,6 +627,8 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (pathname === '/api/notes' && req.method === 'GET') {
+            // 兼容已登录的旧页面，浏览器重新打开后也可恢复会话。
+            setMediaCookie(req, res)
             const notes = await getNotes()
             sendCompressedJSON(res, 200, notes)
             return
@@ -707,7 +727,7 @@ const server = http.createServer(async (req, res) => {
     }
 })
 
-const wss = new WebSocketServer({ server })
+const wss = new WebSocketServer({ server, verifyClient: ({ req }) => canReadMedia(req) })
 wss.on('connection', (ws, req) => {
     setupWSConnection(ws, req)
 })

@@ -44,16 +44,17 @@ after(async () => {
 })
 
 async function login(t, mobile = false) {
-    const page = await browser.newPage(mobile ? {
+    const context = await browser.newContext(mobile ? {
         viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
     } : {})
+    context.setDefaultTimeout(8000)
+    const page = await context.newPage()
     const errors = []
-    page.on('pageerror', e => errors.push(e.message))
+    context.on('weberror', event => errors.push(event.error().message))
     t.after(async () => {
         await page.context().close()
         assert.deepEqual(errors, [])
     })
-    page.setDefaultTimeout(8000)
     await page.goto(origin)
     await page.fill('#loginUsername', 'test')
     await page.fill('#loginPassword', token)
@@ -135,6 +136,55 @@ test('电脑停在旧页面，手机新增 1000 字，电脑敲 X 重连后刷�
     })
     assert.ok(content.includes('X'))
     assert.equal(content.replace('X', ''), '原文' + text)
+})
+
+test('断网写入后关闭页面，再打开同一篇时合并本地修改', async t => {
+    const { id } = await (await api('/notes', 'POST', { content: '开始' })).json()
+    const page = await login(t)
+    let socket, offline = false
+    await page.routeWebSocket('**/' + id, ws => {
+        if (offline) return ws.close({ code: 1000 })
+        socket = ws
+        ws.connectToServer()
+    })
+    await open(page, id)
+    offline = true
+    await socket.close({ code: 1000 })
+    await page.waitForFunction(() => document.querySelector('#saveIndicator').textContent !== '已连接')
+    await page.click('.tiptap-editor')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('离线编辑')
+    await page.getByText('离线 · 待同步').waitFor()
+    // 等浏览器写事务完成，不让网络帮忙。
+    await page.evaluate(async id => {
+        await new Promise((resolve, reject) => {
+            const req = indexedDB.open('eznote:doc:' + id)
+            req.onerror = reject
+            req.onsuccess = () => {
+                const db = req.result
+                db.transaction('updates').oncomplete = () => { db.close(); resolve() }
+            }
+        })
+    }, id)
+    const context = page.context()
+    await page.close()
+    const next = await context.newPage()
+    await next.goto(origin)
+    await open(next, id)
+    assert.equal(await next.textContent('.tiptap-editor'), '开始离线编辑')
+    const phone = await login(t, true)
+    await open(phone, id)
+    await phone.locator('.tiptap-editor').getByText('开始离线编辑').waitFor()
+})
+
+test('未登录不能读取图片或加入协同房间', async () => {
+    const { WebSocket } = require('ws')
+    const { id } = await (await api('/notes', 'POST', {})).json()
+    const socket = new WebSocket(origin.replace('http:', 'ws:') + '/' + id)
+    const [, response] = await once(socket, 'unexpected-response', { signal: AbortSignal.timeout(3000) })
+    assert.equal(response.statusCode, 401)
+    response.resume()
+    assert.equal((await fetch(origin + '/images/private.png')).status, 401)
 })
 
 test('保存请求未返回时继续输入，跳转到下一天前会保存最后一个版本', async t => {

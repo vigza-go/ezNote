@@ -4,7 +4,7 @@ import LoginScreen from './LoginScreen.vue'
 import Workspace from './Workspace.vue'
 import NoteList from './notes/NoteList.vue'
 import DailyView from './daily/DailyView.vue'
-import { api, messageOf, type Note } from './api'
+import { api, cacheName, messageOf, type Note } from './api'
 import { today } from './daily/dates'
 
 const NoteEditor = defineAsyncComponent(() => import('./notes/NoteEditor.vue'))
@@ -66,7 +66,10 @@ async function confirmDelete() {
     } catch (error) {
         notes.value?.push(note)
         notify('删除失败：' + messageOf(error))
+        return
     }
+    // 撤销期后且服务端确认删除，才清除此设备上的协同快照。
+    try { indexedDB.deleteDatabase(cacheName(note.id)) } catch { /* 本机未开启离线存储 */ }
 }
 
 async function removeNote() {
