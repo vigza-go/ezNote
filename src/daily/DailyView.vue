@@ -9,7 +9,7 @@ import { label, shift, today, weekday, weekdayLabel } from '../dates'
 import { editable, itemCount, mergeSections, serialize, summary, type Report, type Section } from './report'
 
 const date = defineModel<string>('date', { required: true })
-const emit = defineEmits<{ switchView: [view: View, toList: boolean] }>()
+const emit = defineEmits<{ switchView: [view: View] }>()
 const overview = ref(false)
 const range = ref(14)
 const showEmpty = ref(false)
@@ -121,8 +121,8 @@ async function toggleOverview() {
     overview.value = true
 }
 
-async function leave(view: View, toList = false) {
-    if (await save.flush()) emit('switchView', view, toList)
+async function leave(view: View) {
+    if (await save.flush()) emit('switchView', view)
 }
 
 function pickDate(event: Event) {
@@ -160,11 +160,11 @@ onBeforeUnmount(() => {
 
 <template>
     <Workspace view="daily" @switch-view="leave">
+        <template #action>
+            <button id="dailyJumpToday" class="btn btn-primary" @click="openDay(today())">写今天</button>
+        </template>
         <template #sidebar>
             <div class="sidebar-pane" id="dailyPane">
-                <div class="sidebar-actions">
-                    <button id="dailyJumpToday" class="btn btn-primary" @click="openDay(today())"><span>+</span> 写今天</button>
-                </div>
                 <div class="sidebar-subtitle">有记录的日期</div>
                 <div class="daily-date-list" id="dailyDateList">
                     <div v-for="day in dateList" :key="day" class="daily-date-item" :class="{ active: !overview && day === date }"
@@ -178,25 +178,24 @@ onBeforeUnmount(() => {
         </template>
         <main class="daily-container" id="dailyContainer" :class="{ 'overview-mode': overview }">
             <div class="daily-header">
-                <button class="daily-back-btn" id="dailyBack" title="返回列表" @click="leave('notes', true)">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M15 18l-6-6 6-6"/>
-                    </svg>
-                </button>
                 <div class="daily-nav">
                     <button class="daily-nav-btn" id="dailyPrev" title="前一天" @click="openDay(shift(date, -1))">‹</button>
+                    <label class="date-picker daily-date-title" id="dailyDateTitle">
+                        <time :datetime="date"><span>{{ date.slice(0, 4) }}年</span>{{ label(date) }}</time>
+                        <span class="wd-label" :class="'wd-' + weekday(date)">{{ weekdayLabel(date) }}</span>
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+                            <path d="m2 4 4 4 4-4" stroke-width="1.5" />
+                        </svg>
+                        <input id="dailyPickDate" type="date" :value="date" aria-label="选择日期" @change="pickDate"
+                            @click="($event.target as HTMLInputElement).showPicker?.()">
+                    </label>
                     <button class="daily-nav-btn" id="dailyNext" title="后一天" @click="openDay(shift(date, 1))">›</button>
-                </div>
-                <div class="daily-date-title" id="dailyDateTitle">
-                    {{ label(date) }}
-                    <span class="wd-label" :class="'wd-' + weekday(date)">{{ weekdayLabel(date) }}</span>
                     <span v-if="date === today()" class="today-badge">今天</span>
                 </div>
                 <div class="daily-overview-title">总览</div>
-                <input id="dailyPickDate" type="date" class="daily-date-picker" :value="date" aria-label="选择日期" @change="pickDate">
                 <div class="daily-header-right">
                     <span id="dailySaveHint" class="daily-save-hint" :class="{ visible: hint }" role="status">{{ hint }}</span>
-                    <button id="dailyToday" class="daily-btn" @click="openDay(today())">今天</button>
+                    <button v-if="date !== today()" id="dailyToday" class="daily-btn" @click="openDay(today())">今天</button>
                     <button id="dailyOverviewBtn" class="daily-btn" :class="{ active: overview }" @click="toggleOverview">{{ overview ? '返回单日' : '总览' }}</button>
                 </div>
             </div>

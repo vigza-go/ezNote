@@ -92,7 +92,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refresh))
         <div v-if="!search" class="diary-calendar">
             <div class="diary-month">
                 <button class="diary-nav" id="diaryPrevMonth" title="上个月" @click="month = previous">‹</button>
-                <label class="diary-month-picker">
+                <label class="date-picker diary-month-picker">
                     {{ month.slice(0, 4) }} 年 {{ Number(month.slice(-2)) }} 月
                     <input type="month" id="diaryMonth" aria-label="选择月份" :value="month" @change="changeMonth"
                         @click="($event.target as HTMLInputElement).showPicker?.()">

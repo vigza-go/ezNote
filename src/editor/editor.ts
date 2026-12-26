@@ -43,8 +43,9 @@ export function createEditor({ element, menu, provider, upload, update, placehol
                 options: {
                     scrollTarget: element,
                     strategy: 'fixed',
-                    flip: { padding: 16 },
-                    shift: { padding: 12, crossAxis: true },
+                    // 菜单跟随选区，但不能跨出正文挡住标题和手机底栏。
+                    flip: { boundary: element, padding: 16 },
+                    shift: { boundary: element, padding: 12, crossAxis: true },
                 },
                 shouldShow: ({ state }) => !state.selection.empty,
             }),

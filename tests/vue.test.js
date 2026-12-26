@@ -102,7 +102,7 @@ test('已有登录状态不闪表单；断网能重试，凭据失效才要求�
 
 test('窄屏标题和选区菜单不越界；页面不能滚掉顶栏', async t => {
     const { id } = await (await api('/notes', 'POST', {
-        title: '一份很长的标题'.repeat(10), content: '第一行文字\n第二行文字',
+        title: '一份很长的标题'.repeat(10), content: '第一行文字\n第二行文字\n第三行文字\n第四行文字\n第五行文字\n第六行文字',
     })).json()
     const page = await login(t, true)
     await open(page, id)
@@ -117,11 +117,15 @@ test('窄屏标题和选区菜单不越界；页面不能滚掉顶栏', async t 
         })
         assert.deepEqual(size, [width, 736, 0, 0, true])
     }
+    // 模拟软键盘打开后的可用高度，选择多行时格式菜单不能盖住主导航。
+    await page.setViewportSize({ width: 360, height: 375 })
     await page.click('.tiptap-editor')
     await page.keyboard.press('ControlOrMeta+a')
     await page.waitForSelector('#bubbleMenu:visible')
     const menu = await page.locator('#bubbleMenu').boundingBox()
-    assert.ok(menu.x >= 0 && menu.x + menu.width <= 360 && menu.y >= 0 && menu.y + menu.height <= 736)
+    const content = await page.locator('#editorContent').boundingBox()
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= 360)
+    assert.ok(menu.y >= content.y && menu.y + menu.height <= content.y + content.height)
     await page.click('#bubbleMenu [data-action=bold]')
     await page.waitForSelector('.tiptap-editor strong')
 })
@@ -175,8 +179,50 @@ test('标题立即切换不串写；撤销删除不丢富文本', async t => {
     await page.waitForSelector('.daily-textarea')
     assert.equal(await page.locator('.tiptap-editor').count(), 0)
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.click('#dailyBack')
+    await page.click('#viewNotesBtn')
+    await page.waitForSelector('.tiptap-editor')
+    assert.equal(await page.inputValue('#noteTitle'), '第一篇')
+    await page.click('#backBtn')
     await page.waitForSelector('#notesPane')
+})
+
+test('主导航独立于列表；手机可直接从日报切到日记，保存失败则保留原页', async t => {
+    const page = await login(t, true)
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    const current = nav.locator('[aria-current=page]')
+    await page.setViewportSize({ width: 769, height: 720 })
+    const rail = await nav.boundingBox()
+    assert.ok(rail.x + rail.width <= (await page.locator('.sidebar').boundingBox()).x)
+    assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['笔记', '日报', '日记'])
+    assert.equal(await current.innerText(), '笔记')
+
+    await page.tap('#viewDailyBtn')
+    await page.waitForSelector('.daily-textarea')
+    const date = '2041-11-28'
+    await page.fill('#dailyPickDate', date)
+    await page.waitForSelector('#dailyDateTitle time[datetime="' + date + '"]')
+    await page.waitForSelector('.daily-textarea')
+    await page.setViewportSize({ width: 320, height: 650 })
+    const bottom = await nav.boundingBox()
+    assert.equal(bottom.y + bottom.height, 650)
+    assert.equal(bottom.width, 320)
+    await page.route('**/api/daily/' + date, route => route.fulfill({ status: 503 }), { times: 1 })
+    await page.fill('.daily-textarea', '切换前的最后一句')
+    await page.tap('#viewDiaryBtn')
+    await page.waitForSelector('.save-warning')
+    assert.equal(await current.innerText(), '日报')
+    assert.equal(await page.inputValue('.daily-textarea'), '切换前的最后一句')
+    assert.ok((await page.locator('.daily-header').boundingBox()).height < 70)
+
+    await openDiary(page)
+    assert.equal(await current.innerText(), '日记')
+    assert.deepEqual(await nav.boundingBox(), bottom)
+    const editor = await page.locator('#diaryContainer').boundingBox()
+    assert.ok(editor.y + editor.height <= bottom.y)
+    assert.equal((await (await api('/daily/' + date)).json()).sections[2].text, '切换前的最后一句')
+    await page.tap('#viewNotesBtn')
+    await page.waitForSelector('#notesPane')
+    assert.equal(await current.innerText(), '笔记')
 })
 
 test('电脑停在旧页面，手机新增 1000 字，电脑敲 X 重连后刷新仍保留两端输入', async t => {

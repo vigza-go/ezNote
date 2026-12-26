@@ -62,7 +62,8 @@
     border-radius: 7px;
     background: none;
     color: var(--text-secondary);
-    font-size: 16px;
+    font: 22px/1 system-ui, sans-serif;
+    padding-bottom: 3px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -92,50 +93,24 @@
     vertical-align: 2px;
 }
 
-.daily-back-btn {
-    display: none;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: none;
-    border-radius: 7px;
-    background: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-    flex-shrink: 0;
-}
-.daily-back-btn:hover { background: var(--bg-hover); }
-
 .daily-date-title {
-    font-size: 17px;
-    font-weight: 700;
-    color: var(--text-primary);
-    min-width: 190px;
-    padding: 0 4px;
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    padding: 4px;
     display: flex;
     align-items: center;
     gap: 6px;
 }
-.wd-label { font-weight: 700; }
-
-.daily-date-picker {
-    border: 1px solid var(--border-color);
-    border-radius: 7px;
-    padding: 6px 8px;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-family: inherit;
-    cursor: pointer;
-    outline: none;
-}
+.daily-date-title svg { color: var(--text-secondary); }
+.wd-label { font-size: 14px; }
 
 /* 总览模式：隐藏单日导航（区间视图里「某一天」没有意义） */
 .daily-container.overview-mode .daily-nav,
-.daily-container.overview-mode .daily-date-title,
-.daily-container.overview-mode .daily-date-picker,
 .daily-container.overview-mode #dailyToday { display: none; }
+@media (min-width: 769px) {
+    #dailyToday { display: none; }
+}
 
 .daily-overview-title {
     display: none;
@@ -379,10 +354,11 @@
 .daily-table-wrap {
     border: 1px solid var(--border-color);
     border-radius: 10px;
-    overflow: hidden;
+    overflow-x: auto;
 }
 
 .daily-table {
+    min-width: 620px;
     width: 100%;
     border-collapse: collapse;
     font-size: 13px;
@@ -459,13 +435,15 @@
     font-size: 13px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
     .daily-header { padding: 10px 12px; gap: 6px; }
-    .daily-date-title { font-size: 15px; min-width: auto; }
+    .daily-date-title { font-size: 16px; }
+    .daily-date-title time span { display: none; }
+    .wd-label { font-size: 12px; }
+}
+
+@media (max-width: 768px) {
     .daily-body { padding: 16px 12px 60px; }
-    .daily-date-picker { display: none; }
-    .daily-table-wrap { overflow-x: auto; }
-    .daily-table { min-width: 620px; }
     .daily-item-del { opacity: 1; }
 }
 
@@ -473,8 +451,14 @@
     .daily-header { gap: 3px; padding: 10px 8px; }
     .daily-header-right { gap: 5px; }
     .daily-btn { padding: 7px 8px; }
-    .daily-date-title { gap: 4px; padding: 0; }
-    .daily-save-hint { min-width: 48px; text-align: right; }
-    .today-badge { display: none; }
+    .daily-date-title { gap: 4px; padding: 4px 0; }
+    .daily-save-hint { font-size: 11px; }
     .daily-item-input, .daily-textarea, .daily-section-title { font-size: 16px; }
+}
+
+@media (max-width: 360px) {
+    .daily-nav .today-badge { display: none; }
+    .daily-nav-btn { width: 25px; }
+    .daily-btn { padding-inline: 6px; }
+    .daily-date-title { font-size: 15px; gap: 2px; }
 }

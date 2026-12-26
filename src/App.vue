@@ -4,10 +4,10 @@ import LoginScreen from './LoginScreen.vue'
 import Workspace, { type View } from './Workspace.vue'
 import NoteList from './notes/NoteList.vue'
 import DailyView from './daily/DailyView.vue'
+import DiaryView from './diary/DiaryView.vue'
 import { api, cacheName, messageOf, type Note } from './api'
 import { today } from './dates'
 
-const DiaryView = defineAsyncComponent(() => import('./diary/DiaryView.vue'))
 const NoteEditor = defineAsyncComponent(() => import('./notes/NoteEditor.vue'))
 const editor = ref<{ canLeave(): Promise<boolean> }>()
 const notes = ref<Note[]>()
@@ -34,8 +34,8 @@ async function navigate(note?: Note, target: View = 'notes') {
     if (target === 'notes') selected.value = note
 }
 
-function switchView(target: View, toList = false) {
-    void navigate(toList ? undefined : selected.value, target)
+function switchView(target: View) {
+    void navigate(selected.value, target)
 }
 
 async function createNote() {
@@ -109,9 +109,16 @@ onBeforeUnmount(() => {
     <DailyView v-else-if="view === 'daily'" v-model:date="date" @switch-view="switchView" />
     <DiaryView v-else-if="view === 'diary'" @switch-view="switchView" @notify="notify" />
     <Workspace v-else view="notes" :editing="!!selected" @switch-view="switchView">
+        <template #action>
+            <button class="btn btn-primary" id="newNoteBtn" :disabled="creating" @click="createNote">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+                新建笔记
+            </button>
+        </template>
         <template #sidebar>
-            <NoteList v-model="query" :notes="notes" :selected="selected?.id" :creating="creating"
-                @select="navigate" @create="createNote" />
+            <NoteList v-model="query" :notes="notes" :selected="selected?.id" @select="navigate" />
         </template>
         <main id="editorContainer" class="editor-container">
             <NoteEditor v-if="selected" :key="selected.id" ref="editor" :note="selected"
@@ -119,7 +126,7 @@ onBeforeUnmount(() => {
             <div v-else id="emptyState" class="empty-state">
                 <div class="empty-state-icon">📝</div>
                 <div class="empty-state-text">选择一个笔记开始编辑</div>
-                <div class="empty-state-hint">或点击上方“新建笔记”创建新笔记</div>
+                <div class="empty-state-hint">或点击左上方的“新建笔记”</div>
             </div>
         </main>
     </Workspace>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
 import type * as Y from 'yjs'
 import Workspace, { type View } from '../Workspace.vue'
-import DocumentEditor from '../editor/DocumentEditor.vue'
 import { label, shift, today, weekday, weekdayLabel } from '../dates'
 import DiarySidebar from './DiarySidebar.vue'
-import '../styles/diary.css'
+
+// 只懒加载编辑器。第一次打开日记时，主导航和日历不必等待编辑器下载。
+const DocumentEditor = defineAsyncComponent(() => import('../editor/DocumentEditor.vue'))
 
 const emit = defineEmits<{ switchView: [view: View]; notify: [message: string] }>()
 const editor = ref<InstanceType<typeof DocumentEditor>>()

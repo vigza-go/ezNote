@@ -1,5 +1,5 @@
 /* 日记：日历与时间线同在侧栏，正文保留完整的可写宽度。 */
-.diary-pane { overflow-y: auto; padding: 14px 14px 0; }
+.diary-pane { overflow-y: auto; padding: 0 16px; }
 .diary-pane .search-box { padding: 0 4px 10px; }
 .diary-pane button, .diary-day button {
     border: none;
@@ -9,7 +9,7 @@
     font: inherit;
     border-radius: 7px;
 }
-.diary-mode button:focus-visible, .diary-month-picker:focus-within {
+.diary-mode button:focus-visible {
     outline: 2px solid var(--accent-color);
     outline-offset: 1px;
 }
@@ -21,21 +21,10 @@
 }
 .diary-month { margin: 2px 0 8px; gap: 4px; }
 .diary-month-picker {
-    position: relative;
     font-size: 14px;
     font-weight: 600;
     text-align: center;
     padding: 6px;
-    border-radius: 6px;
-    white-space: nowrap;
-}
-.diary-month-picker input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    width: 100%;
-    height: 100%;
-    cursor: pointer;
 }
 .diary-mode .diary-nav {
     font: 22px/1 system-ui, sans-serif;
@@ -51,9 +40,10 @@
     font-weight: 500;
     padding: 6px 9px;
 }
+.diary-today { white-space: nowrap; }
 .diary-month .diary-today { margin-left: auto; }
 [data-theme=dark] .diary-mode { --accent-color: #72baff; color-scheme: dark; }
-.diary-pane button:hover, .diary-day button:hover, .diary-month-picker:hover { background: var(--bg-hover); }
+.diary-pane button:hover, .diary-day button:hover { background: var(--bg-hover); }
 
 .diary-grid {
     display: grid;
@@ -131,7 +121,7 @@
 
 .diary-mode .editor-header { border-bottom: 0; padding-bottom: 4px; }
 .diary-day { flex: 1; min-width: 0; gap: 6px; }
-.diary-day h2 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+.diary-day h2 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; }
 .diary-weekday { font-size: 14px; }
 .diary-meta {
     padding: 8px 32px 16px;
@@ -155,17 +145,20 @@
 .diary-mode .tiptap-editor { line-height: 1.9; }
 .diary-mode .tiptap-editor ul[data-type="taskList"] li > label { height: 1.9em; }
 
-@media (max-width: 768px) {
-    .diary-pane { padding-inline: 18px; }
-    .diary-pane .search-input { font-size: 16px; }
-    .diary-grid button { height: 38px; }
+@media (max-width: 960px) {
+    .diary-mode .editor-status { flex-direction: column; gap: 0; }
+}
+@media (max-width: 900px) {
     .diary-mode .editor-header { padding-inline: 7px; gap: 2px; }
     .diary-day { gap: 0; }
-    .diary-day h2 { font-size: 16px; gap: 5px; white-space: nowrap; }
-    .diary-day h2 time span, .diary-mode #scrollBottomBtn, .diary-mode #onlineCount { display: none; }
+    .diary-day h2 { font-size: 16px; gap: 5px; }
+    .diary-day h2 time span { display: none; }
     .diary-weekday { font-size: 12px; }
     .diary-mode .diary-today { padding-inline: 5px; }
-    .diary-mode .save-indicator { font-size: 11px; }
+}
+@media (max-width: 768px) {
+    .diary-grid button { height: 38px; }
+    .diary-mode #scrollBottomBtn, .diary-mode #onlineCount { display: none; }
     .diary-meta { padding: 8px 16px 12px; }
     .diary-meta select { font-size: 14px; }
 }

@@ -2,8 +2,8 @@
 import { computed, h } from 'vue'
 import type { Note } from '../api'
 
-const props = defineProps<{ notes: Note[]; selected?: string; creating: boolean }>()
-defineEmits<{ select: [note: Note]; create: [] }>()
+const props = defineProps<{ notes: Note[]; selected?: string }>()
+defineEmits<{ select: [note: Note] }>()
 const search = defineModel<string>({ required: true })
 
 const visible = computed(() => {
@@ -50,11 +50,6 @@ function relativeTime(value: string) {
 
 <template>
     <div id="notesPane" class="sidebar-pane">
-        <div class="sidebar-actions">
-            <button class="btn btn-primary" id="newNoteBtn" :disabled="creating" @click="$emit('create')">
-                <span>+</span> 新建笔记
-            </button>
-        </div>
         <div class="search-box">
             <input v-model="search" class="search-input" id="searchInput" placeholder="搜索笔记...">
         </div>
